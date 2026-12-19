@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: scorer
-          image: ghcr.io/jeammm/archery-backend:5494cf2
+          image: ghcr.io/jeammm/archery-backend:000f69d
           command: ["python", "-m", "project.scoring.worker"]
           envFrom:
             - configMapRef: { name: archery-config }

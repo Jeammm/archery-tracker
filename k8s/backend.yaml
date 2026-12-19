@@ -28,7 +28,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: ghcr.io/jeammm/archery-backend:5494cf2
+          image: ghcr.io/jeammm/archery-backend:000f69d
           ports:
             - containerPort: 5000
           envFrom:
