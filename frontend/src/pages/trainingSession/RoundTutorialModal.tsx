@@ -1,16 +1,11 @@
+import { ReactNode, useEffect, useState } from "react";
+import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/context/AuthContext";
 import { cn } from "@/lib/utils";
 import { SetStateActionType } from "@/types/constant";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CountDownComponent } from "@/components/countdown/CountDownOverlay";
 
 import AllowCameraPC from "@/assets/tutorial/allow_camera_pc.png";
 import AllowCameraIOS from "@/assets/tutorial/allow_camera_ios.jpg";
@@ -23,28 +18,134 @@ import RecordingStart from "@/assets/tutorial/recording_start.png";
 import RecordingStop from "@/assets/tutorial/recording_stop.png";
 import EndButton from "@/assets/tutorial/end_button.png";
 import ResultExample from "@/assets/tutorial/result_example.png";
-import RedRightArrow from "@/assets/tutorial/red_right_arrow.png";
-import RedDownArrow from "@/assets/tutorial/red_down_arrow.png";
-
-import { CountDownComponent } from "@/components/countdown/CountDownOverlay";
 
 interface RoundTutorialModalProps {
   isTutorialManualOpen: boolean;
   setIsTutorialManualOpen: SetStateActionType<boolean>;
 }
 
-const PAGES_COUNT = 8;
+const Shot = ({ src, alt, className }: { src: string; alt: string; className?: string }) => (
+  <img src={src} alt={alt} className={cn("h-full w-full min-w-0 object-contain", className)} />
+);
+
+const Arrow = () => (
+  <span className="flex shrink-0 items-center justify-center text-primary">
+    <ArrowRight size={28} />
+  </span>
+);
+
+const Caption = ({ children }: { children: ReactNode }) => <p className="mt-2 text-center text-xs text-muted-foreground">{children}</p>;
+
+const STEPS: { title: string; description: string; media: ReactNode }[] = [
+  {
+    title: "Allow camera access",
+    description: "Archery Tracker uses your device cameras to record your training. Accept the browser's camera prompt on both devices.",
+    media: (
+      <div className="grid h-full grid-cols-2 gap-3">
+        <Shot src={AllowCameraPC} alt="Allow camera on desktop" />
+        <Shot src={AllowCameraIOS} alt="Allow camera on iOS" />
+      </div>
+    ),
+  },
+  {
+    title: "Connect your phone as the target camera",
+    description: "Scan the QR code with your phone. It becomes the second camera that watches the target.",
+    media: <Shot src={ScanWithMobile} alt="Scan QR code with mobile" />,
+  },
+  {
+    title: "Mount your phone facing the target",
+    description: "Fix the phone firmly so the whole target face is clearly in view and the image doesn't move between shots.",
+    media: <Shot src={PlaceMobileInPlace} alt="Place phone facing the target" />,
+  },
+  {
+    title: "Take your position",
+    description: "Stand at the shooting line where the posture camera can see your whole body.",
+    media: <Shot src={StandInPlace} alt="Stand in position" />,
+  },
+  {
+    title: "Raise your right hand to start",
+    description: "Raise your right hand above your head. After a 5-second countdown the round starts recording — start shooting.",
+    media: (
+      <div className="flex h-full items-center gap-3">
+        <div className="h-full flex-1">
+          <Shot src={RaiseToStart} alt="Raise right hand to start" />
+        </div>
+        <Arrow />
+        <div className="flex flex-1 flex-col gap-3">
+          <div>
+            <div className="overflow-hidden rounded-xl">
+              <CountDownComponent className="h-28 w-full" />
+            </div>
+            <Caption>Wait for the countdown</Caption>
+          </div>
+          <div>
+            <Shot src={RecordingStart} alt="Recording started" className="max-h-28 rounded-xl" />
+            <Caption>The round is recording</Caption>
+          </div>
+        </div>
+      </div>
+    ),
+  },
+  {
+    title: "Raise your left hand to stop",
+    description: "Raise your left hand above your head to stop recording, then go collect your arrows while the round uploads.",
+    media: (
+      <div className="flex h-full items-center gap-3">
+        <div className="h-full flex-1">
+          <Shot src={RaiseToStop} alt="Raise left hand to stop" />
+        </div>
+        <Arrow />
+        <div className="flex-1">
+          <Shot src={RecordingStop} alt="Recording stopped" className="rounded-xl" />
+          <Caption>The round is being uploaded and analyzed</Caption>
+        </div>
+      </div>
+    ),
+  },
+  {
+    title: "Repeat for every round",
+    description: "Right hand to start, left hand to stop. Record as many rounds as you like.",
+    media: (
+      <div className="grid h-full grid-rows-2 gap-3">
+        {[
+          { pose: RaiseToStart, status: RecordingStart, label: "start" },
+          { pose: RaiseToStop, status: RecordingStop, label: "stop" },
+        ].map(({ pose, status, label }) => (
+          <div key={label} className="flex min-h-0 items-center gap-3">
+            <div className="h-full flex-1">
+              <Shot src={pose} alt={`Raise hand to ${label}`} />
+            </div>
+            <Arrow />
+            <div className="h-full flex-1">
+              <Shot src={status} alt={`Recording ${label}`} />
+            </div>
+          </div>
+        ))}
+      </div>
+    ),
+  },
+  {
+    title: "End the session",
+    description: "Done for today? Press “End session” to open your results. Analysis can take a few minutes to finish.",
+    media: (
+      <div className="grid h-full grid-cols-2 gap-3">
+        <Shot src={EndButton} alt="End session button" />
+        <Shot src={ResultExample} alt="Example results" />
+      </div>
+    ),
+  },
+];
+
+const PAGES_COUNT = STEPS.length;
 
 export const RoundTutorialModal = (props: RoundTutorialModalProps) => {
   const { isTutorialManualOpen, setIsTutorialManualOpen } = props;
 
-  const [isTutorialModalOpen, setIsTutorialModalOpen] =
-    useState<boolean>(false);
+  const [isTutorialModalOpen, setIsTutorialModalOpen] = useState<boolean>(false);
   const [currentPage, setCurrentPage] = useState<number>(0);
   const { doNotShowTutorialModal, onClickDoNotShowTutorialModal } = useAuth();
 
   const [isNotShowChecked, setIsNotShowChecked] = useState<boolean>(false);
-
   const [isFirstTime, setIsFirstTime] = useState<boolean>(true);
 
   const onClickPreviousPage = () => {
@@ -58,10 +159,7 @@ export const RoundTutorialModal = (props: RoundTutorialModalProps) => {
     }
   };
 
-  const onModalOpenChange = (
-    open: boolean,
-    forceNotShowAgain: boolean = false
-  ) => {
+  const onModalOpenChange = (open: boolean, forceNotShowAgain: boolean = false) => {
     setIsTutorialModalOpen(open);
     if (!open) {
       onClickDoNotShowTutorialModal(isNotShowChecked || forceNotShowAgain);
@@ -81,303 +179,67 @@ export const RoundTutorialModal = (props: RoundTutorialModalProps) => {
     }
   }, [doNotShowTutorialModal, isFirstTime]);
 
+  const step = STEPS[currentPage];
+  const isLast = currentPage === PAGES_COUNT - 1;
+
   return (
-    <Dialog
-      open={isTutorialModalOpen || isTutorialManualOpen}
-      onOpenChange={onModalOpenChange}
-      modal
-    >
-      <DialogContent className="max-w-[min(1000px,85%)] flex flex-col">
+    <Dialog open={isTutorialModalOpen || isTutorialManualOpen} onOpenChange={onModalOpenChange} modal>
+      <DialogContent className="flex max-w-4xl flex-col gap-5">
         <DialogHeader>
-          <DialogTitle>How to start</DialogTitle>
-          <DialogDescription>
-            Simple guide to help you through easy steps to get started!
-          </DialogDescription>
+          <p className="eyebrow">
+            Step {currentPage + 1} of {PAGES_COUNT}
+          </p>
+          <DialogTitle className="text-xl">{step.title}</DialogTitle>
+          <DialogDescription>{step.description}</DialogDescription>
         </DialogHeader>
-        <div className="flex gap-2 flex-1">
-          {currentPage === 0 && (
-            <div className="flex flex-col">
-              <div className="flex gap-2 w-full border rounded-md overflow-hidden h-[530px]">
-                <img
-                  src={AllowCameraPC}
-                  alt="allow camera pc"
-                  className="w-1/2 object-contain"
-                />
-                <img
-                  src={AllowCameraIOS}
-                  alt="allow camera ios"
-                  className="w-1/2 object-contain"
-                />
-              </div>
-              <TutorialPageDsecription
-                pageNo={currentPage}
-                title="Allow camera usage request"
-                description="Archery tracker use your devices camera in order to record and
-                store your training video"
-              />
-            </div>
-          )}
-          {currentPage === 1 && (
-            <div className="flex flex-col">
-              <div className="flex gap-2 w-full border rounded-md overflow-hidden h-[530px]">
-                <img
-                  src={ScanWithMobile}
-                  alt="scan with mobile"
-                  className="w-full object-contain"
-                />
-              </div>
-              <TutorialPageDsecription
-                pageNo={currentPage}
-                title="Connect you 2nd camera by scanning QR code"
-                description="Scan QR code with your mobile phone to use as a 2nd camera."
-              />
-            </div>
-          )}
-          {currentPage === 2 && (
-            <div className="flex flex-col">
-              <div className="flex gap-2 w-full border rounded-md overflow-hidden h-[530px]">
-                <img
-                  src={PlaceMobileInPlace}
-                  alt="place mobile in place"
-                  className="max-h-[560px] object-contain"
-                />
-              </div>
-              <TutorialPageDsecription
-                pageNo={currentPage}
-                title="Put your mobile phone in place"
-                description="Your mobile phone will be used as target camera feed. make sure
-                your phone is held tight and see target clearly"
-              />
-            </div>
-          )}
-          {currentPage === 3 && (
-            <div className="flex flex-col">
-              <div className="flex gap-2 w-full border rounded-md overflow-hidden h-[530px]">
-                <img
-                  src={StandInPlace}
-                  alt="stand in place"
-                  className="object-contain"
-                />
-              </div>
-              <TutorialPageDsecription
-                pageNo={currentPage}
-                title="Get ready at your position"
-                description="Get into your shooting area. Make sure the camera see your body
-                well."
-              />
-            </div>
-          )}
-          {currentPage === 4 && (
-            <div className="flex flex-col">
-              <div className="flex gap-2 w-full border rounded-md overflow-hidden h-[530px]">
-                <div className="flex-1">
-                  <img
-                    src={RaiseToStart}
-                    alt="raise to start"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-                <div className="w-32 h-60">
-                  <img
-                    src={RedRightArrow}
-                    alt="red arrow"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-                <div className="flex-1">
-                  <div className="p-2 border rounded-md mt-4">
-                    <CountDownComponent className="w-full" />
-                    <p>Wait for the countdown</p>
-                  </div>
-                  <div className="h-24 w-full my-4">
-                    <img
-                      src={RedDownArrow}
-                      alt="red arrow"
-                      className="h-full mx-auto w-fit object-contain"
-                    />
-                  </div>
-                  <div className="p-2 border rounded-md">
-                    <div className="rounded-md p-2 border animate-blink h-[90px]">
-                      <p>{`Round 1 is Recording!`}</p>
-                      <p>Starting...</p>
-                    </div>
-                    <p>This Indicate the video is recording</p>
-                  </div>
-                </div>
-              </div>
-              <TutorialPageDsecription
-                pageNo={currentPage}
-                title="Start the recording"
-                description="Raise your right hand above your head to start the recording.
-                You will see 5 second count down then you can start shooting!"
-              />
-            </div>
-          )}
-          {currentPage === 5 && (
-            <div className="flex flex-col">
-              <div className="grid grid-cols-[1fr,auto,1fr] border rounded-md overflow-hidden h-[530px]">
-                <div className="flex-1 max-h-[560px]">
-                  <img
-                    src={RaiseToStop}
-                    alt="raise to stop"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-                <div className="w-32">
-                  <img
-                    src={RedRightArrow}
-                    alt="red arrow"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-                <div className="flex items-center">
-                  <div className="flex-1 border p-2 rounded-md h-fit">
-                    <img
-                      src={RecordingStop}
-                      alt="recording stop"
-                      className="object-contain"
-                    />
-                    <p>This indicate the video is processing</p>
-                  </div>
-                </div>
-              </div>
-              <TutorialPageDsecription
-                pageNo={currentPage}
-                title="Stop the recording"
-                description="Raise your left hand above your head to stop the recording. It is time to go
-                grab your arrow back."
-              />
-            </div>
-          )}
-          {currentPage === 6 && (
-            <div className="flex flex-col flex-1">
-              <div className="w-full border rounded-md overflow-hidden h-[530px]">
-                <div className="flex h-1/2">
-                  <img
-                    src={RaiseToStart}
-                    alt="raise to start"
-                    className="w-64"
-                  />
-                  <img
-                    src={RedRightArrow}
-                    alt="red arrow"
-                    className="object-fill flex-1 h-16 my-20 px-4"
-                  />
-                  <img src={RecordingStart} alt="recording start" />
-                </div>
-                <div className="flex h-1/2">
-                  <img src={RaiseToStop} alt="raise to stop" className="w-64" />
-                  <img
-                    src={RedRightArrow}
-                    alt="red arrow"
-                    className="object-fill flex-1 h-16 my-20 px-4"
-                  />
-                  <img
-                    src={RecordingStop}
-                    alt="recording stop"
-                    className="mt-2"
-                  />
-                </div>
-              </div>
-              <TutorialPageDsecription
-                pageNo={currentPage}
-                title="Repeat!"
-                description="Remember. Right hand to start, Left hand to stop. Do many round
-                as you want."
-              />
-            </div>
-          )}
-          {currentPage === 7 && (
-            <div className="flex flex-col">
-              <div className="grid grid-cols-2 border rounded-md overflow-hidden h-[530px]">
-                <img src={EndButton} alt="" className="object-contain" />
-                <img src={ResultExample} alt="" className="object-contain" />
-              </div>
-              <TutorialPageDsecription
-                pageNo={currentPage}
-                title="End the session"
-                description='Done for today? Press "End session" and
-                it will take you to the detail page. Result might takes time to
-                process.'
-              />
-            </div>
-          )}
+
+        <div className="h-[min(48vh,440px)] overflow-hidden rounded-xl border border-border/60 bg-muted/40 p-3">{step.media}</div>
+
+        {/* Progress */}
+        <div className="flex items-center justify-center gap-1.5">
+          {STEPS.map((s, index) => (
+            <button
+              key={s.title}
+              type="button"
+              onClick={() => setCurrentPage(index)}
+              aria-label={`Go to step ${index + 1}`}
+              className={cn(
+                "h-1.5 rounded-full transition-all",
+                currentPage === index ? "w-6 bg-primary" : "w-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/60",
+              )}
+            />
+          ))}
         </div>
-        <div className="flex gap-3 justify-center relative">
-          <Button
-            variant="clean"
-            size="no-space"
-            onClick={onClickPreviousPage}
-            disabled={currentPage === 0}
-          >
-            <ChevronLeft size={30} />
-          </Button>
-          <div className="flex items-center bg-white/20 py-2 px-4 rounded-3xl">
-            {new Array(PAGES_COUNT).fill(null).map((_, index) => {
-              return (
-                <div
-                  key={index}
-                  className="cursor-pointer px-0.5 group"
-                  onClick={() => setCurrentPage(index)}
-                >
-                  <div
-                    className={cn([
-                      "w-2 h-2 rounded-full transition-all",
-                      "hover:w-3 hover:h-3 group-hover:w-3 group-hover:h-3",
-                      currentPage === index
-                        ? "bg-primary w-3 h-3"
-                        : "bg-secondary",
-                    ])}
-                  />
-                </div>
-              );
-            })}
-          </div>
-          <Button
-            variant="clean"
-            size="no-space"
-            onClick={onClickNextPage}
-            disabled={currentPage === PAGES_COUNT - 1}
-          >
-            <ChevronRight size={30} />
-          </Button>
-          <div className="absolute right-0">
-            {currentPage === PAGES_COUNT - 1 ? (
-              <Button onClick={() => onModalOpenChange(false, true)}>
-                Close and do not show again
-              </Button>
+
+        <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {isLast ? (
+            <span />
+          ) : (
+            <label htmlFor="do-not-show-again-cb" className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+              <input
+                id="do-not-show-again-cb"
+                type="checkbox"
+                className="h-4 w-4 accent-[hsl(var(--primary))]"
+                checked={isNotShowChecked}
+                onChange={() => setIsNotShowChecked(!isNotShowChecked)}
+              />
+              Don't show this again
+            </label>
+          )}
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="ghost" onClick={onClickPreviousPage} disabled={currentPage === 0}>
+              <ChevronLeft size={16} /> Back
+            </Button>
+            {isLast ? (
+              <Button onClick={() => onModalOpenChange(false, true)}>Got it, don't show again</Button>
             ) : (
-              <div className="h-[36px] flex items-center gap-2">
-                <input
-                  id="do-not-show-again-cb"
-                  type="checkbox"
-                  checked={isNotShowChecked}
-                  onChange={() => setIsNotShowChecked(!isNotShowChecked)}
-                />
-                <label htmlFor="do-not-show-again-cb">Do not show again</label>
-              </div>
+              <Button onClick={onClickNextPage}>
+                Next <ChevronRight size={16} />
+              </Button>
             )}
           </div>
         </div>
       </DialogContent>
     </Dialog>
-  );
-};
-
-interface TutorialPageDsecriptionProps {
-  pageNo: number;
-  title: string;
-  description: string;
-}
-
-const TutorialPageDsecription = (props: TutorialPageDsecriptionProps) => {
-  const { pageNo, title, description } = props;
-  return (
-    <div className="mt-3">
-      <h3 className="text-2xl font-semibold">
-        Step {pageNo + 1}. {title}
-      </h3>
-      <p className="my-2">{description}</p>
-    </div>
   );
 };

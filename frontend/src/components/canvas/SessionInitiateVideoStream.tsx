@@ -1,622 +1,434 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { Keypoint, PoseDetector } from "@tensorflow-models/pose-detection";
-import * as poseDetection from "@tensorflow-models/pose-detection";
-import * as tf from "@tensorflow/tfjs";
-import axios from "axios";
-import { Play, Square } from "lucide-react";
-import { db } from "@/services/fireStore";
-import {
-  doc,
-  setDoc,
-  onSnapshot,
-  collection,
-  addDoc,
-  getDocs,
-  deleteDoc,
-  Firestore,
-} from "firebase/firestore";
+import type { Keypoint, PoseDetector } from "@tensorflow-models/pose-detection";
+import { Circle, Copy, ExternalLink, Hand, Play, Square, VideoOff } from "lucide-react";
 
-import { BASE_BACKEND_URL, BASE_FRONTEND_URL } from "@/services/baseUrl";
+import { BASE_FRONTEND_URL } from "@/services/baseUrl";
 import { socket } from "@/services/socket";
+import { api, apiErrorMessage, uploadToPresignedUrl } from "@/services/api";
+import { createCandidateQueue, createPeer, SignalPayload, sendSignal } from "@/services/webrtc";
 import { useAuth } from "@/context/AuthContext";
 import { cn } from "@/lib/utils";
 import { Round, Session } from "@/types/session";
 import { SetStateActionType } from "@/types/constant";
-import { RoundDetailsTable } from "@/components/rounds/RoundDetailsTable";
+import { startRecorder, stopStream } from "@/utils/recorder";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Loader } from "@/components/ui/loader";
+import { toast } from "@/hooks/use-toast";
 import { CountDownOverlay } from "../countdown/CountDownOverlay";
 import { VideoOverlayCanvas } from "./VideoOverlayCanvas";
-import { toast } from "@/hooks/use-toast";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../ui/select";
 
 interface SessionInitiateVideoStreamProps {
   session: Session;
   recording: boolean;
-  roundData: Round | null;
-  mode: string;
-  isCameraConnected: boolean;
-  participantDevices: { users: Record<string, string> };
-  targetVideoUploadingStatus: Record<string, number>;
-  setRoundData: SetStateActionType<Round | null>;
   setRecording: SetStateActionType<boolean>;
-  setMode: SetStateActionType<string>;
+  roundData: Round | null;
+  setRoundData: SetStateActionType<Round | null>;
+  isCameraConnected: boolean;
   setIsCameraConnected: SetStateActionType<boolean>;
   setParticipantDevices: SetStateActionType<{ users: Record<string, string> }>;
-  setTargetVideoUploadingStatus: SetStateActionType<Record<string, number>>;
-
-  setUploadedTargetVideos: SetStateActionType<string[]>;
-  setUploadedPoseVideos: SetStateActionType<string[]>;
+  setTargetUploadProgress: SetStateActionType<Record<string, number>>;
+  setPoseUploadProgress: SetStateActionType<Record<string, number>>;
+  onRoundUploaded: () => void;
 }
 
 const THRESHOLD = 0.6;
+const COUNTDOWN_MS = 5500;
+const POSE_BITRATE = 2_000_000;
 
-export const SessionInitiateVideoStream = (
-  props: SessionInitiateVideoStreamProps,
-) => {
-  const { user } = useAuth();
+type Users = { users: Record<string, string> };
 
+const hasTarget = (users: Record<string, string>) => Object.values(users).includes("target_camera");
+const isHandOverhead = (wrist: Keypoint, head: Keypoint) =>
+  (wrist.score || 0) > THRESHOLD && (head.score || 0) > THRESHOLD && wrist.y < head.y;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const SessionInitiateVideoStream = (props: SessionInitiateVideoStreamProps) => {
   const {
     session,
-    isCameraConnected,
-    setIsCameraConnected,
     recording,
     setRecording,
-    mode,
-    setMode,
     roundData,
     setRoundData,
-    targetVideoUploadingStatus,
-    setTargetVideoUploadingStatus,
+    isCameraConnected,
+    setIsCameraConnected,
     setParticipantDevices,
-    setUploadedTargetVideos,
-    setUploadedPoseVideos,
+    setTargetUploadProgress,
+    setPoseUploadProgress,
+    onRoundUploaded,
   } = props;
-
-  const [keypoints, setKeypoints] = useState<Keypoint[]>([]);
-  const [videoBlob, setVideoBlob] = useState<Blob | null>(null);
-  const [isEndTriggered, setIsEndTriggered] = useState<boolean>(false);
-  const [recordingTimestamp, setRecordingTimestamp] = useState<number>(0);
-  const [isRecordingTriggered, setIsRecordingTriggered] =
-    useState<boolean>(false);
-  const [peerConnection, setPeerConnection] =
-    useState<RTCPeerConnection | null>(null);
-  const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(
-    null,
-  );
-
-  const [videoStream, setVideoStream] = useState<MediaStream | null>(null);
-  const [disconnectDetectedSignal, setDisconnectDetectedSignal] =
-    useState<number>(0);
+  const sessionId = session._id;
+  const { user } = useAuth();
 
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
-  const poseDetectorRef = useRef<PoseDetector | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const candidatesRef = useRef<ReturnType<typeof createCandidateQueue> | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingStartRef = useRef<number>(0);
+  const currentRoundRef = useRef<Round | null>(null);
+  const discardedRef = useRef(false);
+  const recordingRef = useRef(recording);
+  const connectedRef = useRef(isCameraConnected);
 
-  const loadPoseDetector = async () => {
-    await tf.setBackend("webgl");
-    const detector = await poseDetection.createDetector(
-      poseDetection.SupportedModels.MoveNet,
-    );
-    poseDetectorRef.current = detector;
-  };
+  const [keypoints, setKeypoints] = useState<Keypoint[]>([]);
+  const [isCountingDown, setIsCountingDown] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
 
-  async function detectPose() {
-    if (!poseDetectorRef.current || !localVideoRef.current) {
-      return requestAnimationFrame(detectPose);
-    }
+  recordingRef.current = recording;
+  connectedRef.current = isCameraConnected;
+  const joinUrl = `${BASE_FRONTEND_URL}/join?session=${sessionId}`;
 
-    const poses = await poseDetectorRef.current.estimatePoses(
-      localVideoRef.current,
-    );
+  // ---------------------------------------------------------------- recording
+  const uploadRecording = useCallback(
+    async (blob: Blob) => {
+      // round_data arrives from the server shortly after recording starts.
+      for (let i = 0; i < 25 && !currentRoundRef.current; i++) await sleep(200);
+      const round = currentRoundRef.current;
+      const startedAt = recordingStartRef.current;
+      currentRoundRef.current = null;
+      if (discardedRef.current || !round?.pose_upload_url) return;
 
-    // Check if hand is raised above head
-    if (poses?.[0] && poses?.[0].keypoints) {
-      const pose = poses[0];
-      const leftWrist = pose.keypoints.find((k) => k.name === "left_wrist");
-      const rightWrist = pose.keypoints.find((k) => k.name === "right_wrist");
-      const nose = pose.keypoints.find((k) => k.name === "nose");
-
-      if (leftWrist && rightWrist && nose && !recording) {
-        setKeypoints([leftWrist, rightWrist]);
-
-        const isLeftHandOverHead = isHandOverhead(leftWrist, nose);
-        const isRightHandOverHead = isHandOverhead(rightWrist, nose);
-
-        if (isRightHandOverHead) {
-          triggerStartRecording();
-        } else if (isLeftHandOverHead) {
-          triggerEndRecording(); // disable to prevent wrong stop trigger
-        }
+      setPoseUploadProgress((prev) => ({ ...prev, [round._id]: 0 }));
+      try {
+        await uploadToPresignedUrl(round.pose_upload_url, blob, (percent) =>
+          setPoseUploadProgress((prev) => ({ ...prev, [round._id]: percent })),
+        );
+        await api.post(`/rounds/${round._id}/pose-uploaded`, { recording_start_timestamp: startedAt });
+        setPoseUploadProgress((prev) => ({ ...prev, [round._id]: 100 }));
+        onRoundUploaded();
+      } catch (error) {
+        setPoseUploadProgress((prev) => ({ ...prev, [round._id]: -1 }));
+        toast({ title: "Posture video upload failed", description: apiErrorMessage(error), variant: "destructive" });
       }
-    }
-
-    requestAnimationFrame(detectPose);
-  }
-
-  function isHandOverhead(wrist: Keypoint, head: Keypoint) {
-    return (
-      (wrist.score || 0) > THRESHOLD &&
-      (head.score || 0) > THRESHOLD &&
-      wrist.y < head.y
-    ); // Hand is above head if wrist is higher than the head
-  }
-
-  function triggerStartRecording() {
-    setIsEndTriggered(false);
-    setIsRecordingTriggered(true);
-  }
-
-  function triggerEndRecording() {
-    setIsEndTriggered(true);
-    setIsRecordingTriggered(false);
-  }
+    },
+    [onRoundUploaded, setPoseUploadProgress],
+  );
 
   const startRecording = useCallback(() => {
-    if (localVideoRef.current) {
-      const stream = localVideoRef.current.srcObject as MediaStream;
-      const recorder = new MediaRecorder(stream);
-      const chunks: BlobPart[] = [];
-
-      recorder.ondataavailable = (event) => {
-        chunks.push(event.data);
-      };
-
-      recorder.onstop = () => {
-        const videoBlob = new Blob(chunks, { type: "video/webm" });
-        setVideoBlob(videoBlob);
-      };
-
-      recorder.onstart = () => {
-        setRecordingTimestamp(Date.now());
-      };
-
-      recorder.start();
-      setMediaRecorder(recorder);
-      setRecording(true);
-
-      // Emit start recording event
-      socket.emit("recordingStarted", { sessionId: session._id });
-      toast({
-        title: "Round Start!",
-        description: "Round has been started, Do your best!",
-        variant: "warning",
-      });
-    }
-  }, [session._id, setRecording]);
-
-  const stopRecording = useCallback(async () => {
-    if (mediaRecorder) {
-      mediaRecorder.stop();
-      setIsRecordingTriggered(false);
-      setIsEndTriggered(false);
-      setRecording(false);
-      // Emit stop recording event
-      socket.emit("recordingStopped", { sessionId: session._id });
-      toast({
-        title: "Round Success!",
-        description:
-          "Your recording has been saved! The round result will be ready shortly",
-        variant: "success",
-      });
-    }
-  }, [mediaRecorder, session._id, setRecording]);
-
-  useEffect(() => {
-    const uploadVideoBlob = async () => {
-      // Upload video
-      if (videoBlob && roundData && isCameraConnected) {
-        const formData = new FormData();
-        formData.append("video", videoBlob, `session_${session._id}.webm`);
-        formData.append("recording_start_timestamp", `${recordingTimestamp}`);
-
-        await axios.post(
-          `${BASE_BACKEND_URL}/upload-pose-video/${roundData?._id}`,
-          formData,
-          {
-            headers: {
-              Authorization: `Bearer ${user?.token || ""}`,
-              "Content-Type": "multipart/form-data",
-            },
-          },
-        );
-        setUploadedPoseVideos((prev) => [...prev, roundData?._id]);
-        setRoundData(null);
-        setVideoBlob(null);
-      }
-    };
-    uploadVideoBlob();
-
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [videoBlob, roundData, isCameraConnected]);
-
-  const clearCandidates = async (db: Firestore) => {
-    const callerCandidatesRef = collection(
-      db,
-      "sessions",
-      session._id,
-      "callerCandidates",
+    const stream = localStreamRef.current;
+    if (!stream || recordingRef.current || !connectedRef.current) return;
+    discardedRef.current = false;
+    currentRoundRef.current = null;
+    recorderRef.current = startRecorder(
+      stream,
+      POSE_BITRATE,
+      (timestamp) => (recordingStartRef.current = timestamp),
+      (blob) => void uploadRecording(blob),
     );
-    const calleeCandidatesRef = collection(
-      db,
-      "sessions",
-      session._id,
-      "calleeCandidates",
-    );
+    recordingRef.current = true;
+    setRecording(true);
+    socket.emit("recordingStarted", { sessionId });
+    toast({ title: "Round started", description: "Recording on both cameras. Good luck!", variant: "warning" });
+  }, [sessionId, setRecording, uploadRecording]);
 
-    // Fetch all documents in the callerCandidates collection and delete them
-    const callerSnapshot = await getDocs(callerCandidatesRef);
-    callerSnapshot.forEach(async (doc) => {
-      await deleteDoc(doc.ref);
-    });
+  const stopRecording = useCallback(() => {
+    if (!recorderRef.current) return;
+    recorderRef.current.stop();
+    recorderRef.current = null;
+    recordingRef.current = false;
+    setRecording(false);
+    setIsCountingDown(false);
+    socket.emit("recordingStopped", { sessionId });
+    toast({ title: "Round saved", description: "Uploading videos. Results appear once analysis finishes.", variant: "success" });
+  }, [sessionId, setRecording]);
 
-    // Fetch all documents in the calleeCandidates collection and delete them
-    const calleeSnapshot = await getDocs(calleeCandidatesRef);
-    calleeSnapshot.forEach(async (doc) => {
-      await deleteDoc(doc.ref);
-    });
-  };
+  const abortRecording = useCallback(() => {
+    discardedRef.current = true;
+    recorderRef.current?.stop();
+    recorderRef.current = null;
+    recordingRef.current = false;
+    setRecording(false);
+    setIsCountingDown(false);
+    setRoundData(null);
+  }, [setRecording, setRoundData]);
 
-  const initVideoStream = async () => {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: "environment",
-        width: { ideal: 960 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 },
-      },
-      audio: false,
-    });
-
-    // Set up local video
-
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = stream;
-    }
-
-    setVideoStream(stream);
-
-    return stream;
-  };
-
-  const initWebRTC = async () => {
-    if (!session._id || !videoStream) {
-      return;
-    }
-
-    // Set up WebRTC
-    const pc = new RTCPeerConnection({
-      iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-    });
-    setPeerConnection(pc);
-
-    videoStream.getTracks().forEach((track) => pc.addTrack(track, videoStream));
-
-    pc.ontrack = (event) => {
-      if (remoteVideoRef.current) {
-        remoteVideoRef.current.srcObject = event.streams[0];
-      }
-    };
-
-    // Listen for remote connection
-    const sessionDoc = doc(db, "sessions", session._id);
-    onSnapshot(sessionDoc, async (snapshot) => {
-      const data = snapshot.data();
-      if (!pc.currentRemoteDescription && data && data.answer) {
-        const remoteDesc = new RTCSessionDescription(data.answer);
-        try {
-          await pc.setRemoteDescription(remoteDesc);
-          setIsCameraConnected(true);
-        } catch {
-          return;
-        }
-      }
-    });
-
-    // Handle ICE candidates
-    await clearCandidates(db);
-    pc.onicecandidate = async (event) => {
-      if (!event.candidate) {
-        return;
-      }
-      addDoc(
-        collection(db, "sessions", session._id, "callerCandidates"),
-        event.candidate.toJSON(),
-      );
-    };
-
-    // Create offer
-    const offerDescription = await pc.createOffer();
-    await pc.setLocalDescription(offerDescription);
-
-    const offer = {
-      sdp: offerDescription.sdp,
-      type: offerDescription.type,
-    };
-
-    await setDoc(sessionDoc, { offer });
-
-    onSnapshot(
-      collection(db, "sessions", session._id, "calleeCandidates"),
-      (snapshot) => {
-        snapshot.docChanges().forEach(async (change) => {
-          if (change.type === "added" && pc.connectionState !== "closed") {
-            const data = change.doc.data();
-            await pc.addIceCandidate(new RTCIceCandidate(data));
-          }
-        });
-      },
-    );
-  };
-
-  useEffect(() => {
-    loadPoseDetector();
+  const requestStart = useCallback(() => {
+    if (!recordingRef.current && connectedRef.current) setIsCountingDown(true);
   }, []);
 
+  // Countdown before recording, so the archer can get into position.
   useEffect(() => {
-    socket.emit("startSession", { sessionId: session._id });
-    socket.on("recordingStarted", (data: { round_data: Round }) => {
-      setRoundData(data.round_data);
-    });
-    socket.on("participant_join", (data: { users: Record<string, string> }) => {
-      setParticipantDevices(data);
-    });
-    socket.on(
-      "participant_leave",
-      (data: { users: Record<string, string> }) => {
-        setParticipantDevices(data);
-        setIsCameraConnected(false);
-        mediaRecorder?.stop();
-        setRecording(false);
-        setDisconnectDetectedSignal((prev) => prev + 1);
-      },
-    );
-    socket.on(
-      "targetVideoUploadProgress",
-      (data: { uploading_status: { roundId: string; progress: number } }) => {
-        setTargetVideoUploadingStatus((prev) => ({
-          ...prev,
-          [data.uploading_status.roundId]: data.uploading_status.progress,
-        }));
-      },
-    );
-    socket.on("targetVideoUploadDone", (data: { round_id: string }) => {
-      setUploadedTargetVideos((prev) => [...prev, data.round_id]);
-    });
-    const stream = initVideoStream();
-    detectPose();
+    if (!isCountingDown) return;
+    if (!isCameraConnected || recording) {
+      setIsCountingDown(false);
+      return;
+    }
+    const timeout = setTimeout(() => {
+      setIsCountingDown(false);
+      startRecording();
+    }, COUNTDOWN_MS);
+    return () => clearTimeout(timeout);
+  }, [isCountingDown, isCameraConnected, recording, startRecording]);
 
-    // Cleanup function
-    return () => {
-      if (stream) {
-        stream.then((streamTrack) =>
-          streamTrack?.getTracks().forEach((track) => {
-            if (track.readyState === "live") {
-              track.stop();
-            }
-          }),
-        );
+  // Long-lived effects (detection loop, socket handlers) read the latest callbacks through refs,
+  // so they never re-subscribe: re-running the socket effect would end the live session.
+  const gestureRef = useRef({ requestStart, stopRecording });
+  gestureRef.current = { requestStart, stopRecording };
+  const latestRef = useRef({ abortRecording, onRoundUploaded, token: user?.token });
+  latestRef.current = { abortRecording, onRoundUploaded, token: user?.token };
+
+  // ---------------------------------------------------------------- camera + gestures
+  useEffect(() => {
+    let cancelled = false;
+    let frame = 0;
+    let detector: PoseDetector | null = null;
+
+    const detect = async () => {
+      const video = localVideoRef.current;
+      if (detector && video && video.readyState >= 2) {
+        try {
+          const [pose] = await detector.estimatePoses(video);
+          const find = (name: string) => pose?.keypoints.find((k) => k.name === name);
+          const leftWrist = find("left_wrist");
+          const rightWrist = find("right_wrist");
+          const nose = find("nose");
+          if (leftWrist && rightWrist && nose) {
+            setKeypoints([leftWrist, rightWrist]);
+            if (!recordingRef.current && isHandOverhead(rightWrist, nose)) gestureRef.current.requestStart();
+            else if (recordingRef.current && isHandOverhead(leftWrist, nose)) gestureRef.current.stopRecording();
+          }
+        } catch {
+          /* a dropped frame is fine */
+        }
       }
-      socket.emit("sessionEnd", { sessionId: session._id });
+      if (!cancelled) frame = requestAnimationFrame(detect);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session._id]);
 
-  useEffect(() => {
-    initWebRTC();
+    (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment", width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+          audio: false,
+        });
+        if (cancelled) return stopStream(stream);
+        localStreamRef.current = stream;
+        if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+        setCameraReady(true);
+
+        // Load the gesture model lazily; it is large.
+        const [tf, poseDetection] = await Promise.all([
+          import("@tensorflow/tfjs"),
+          import("@tensorflow-models/pose-detection"),
+        ]);
+        await tf.setBackend("webgl");
+        detector = await poseDetection.createDetector(poseDetection.SupportedModels.MoveNet);
+        if (!cancelled) detect();
+      } catch (error) {
+        setCameraError(error instanceof Error ? error.message : "Camera unavailable");
+      }
+    })();
+
     return () => {
-      if (peerConnection) {
-        peerConnection.close();
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      detector?.dispose();
+      stopStream(localStreamRef.current);
+      localStreamRef.current = null;
+    };
+  }, []);
+
+  // ---------------------------------------------------------------- signalling
+  useEffect(() => {
+    const closePeer = () => {
+      pcRef.current?.close();
+      pcRef.current = null;
+      candidatesRef.current = null;
+      if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
+      setIsCameraConnected(false);
+    };
+
+    const call = async () => {
+      closePeer();
+      const pc = createPeer(sessionId);
+      const candidates = createCandidateQueue(pc);
+      pcRef.current = pc;
+      candidatesRef.current = candidates;
+      pc.addTransceiver("video", { direction: "recvonly" });
+      pc.ontrack = (event) => {
+        if (remoteVideoRef.current) remoteVideoRef.current.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+      };
+      pc.onconnectionstatechange = () => {
+        if (pcRef.current === pc) setIsCameraConnected(pc.connectionState === "connected");
+      };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      sendSignal(sessionId, { type: "offer", sdp: offer.sdp || "" });
+    };
+
+    const onParticipantJoin = ({ users }: Users) => {
+      setParticipantDevices({ users });
+      const state = pcRef.current?.connectionState;
+      if (hasTarget(users) && (!pcRef.current || state === "failed" || state === "closed" || state === "disconnected")) {
+        void call();
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session._id, disconnectDetectedSignal, videoStream]);
+    const onParticipantLeave = ({ users }: Users) => {
+      setParticipantDevices({ users });
+      if (!hasTarget(users)) {
+        if (recordingRef.current) {
+          latestRef.current.abortRecording();
+          toast({ title: "Target camera disconnected", description: "The current round was discarded.", variant: "destructive" });
+        }
+        closePeer();
+      }
+    };
+    const onSignal = async ({ payload }: { payload: SignalPayload }) => {
+      const pc = pcRef.current;
+      if (!pc) return;
+      if (payload.type === "answer" && pc.signalingState === "have-local-offer") {
+        await pc.setRemoteDescription({ type: "answer", sdp: payload.sdp });
+        await candidatesRef.current?.flush();
+      } else if (payload.type === "candidate") {
+        await candidatesRef.current?.add(payload.candidate);
+      }
+    };
+    const onRecordingStarted = ({ round_data }: { round_data: Round }) => {
+      currentRoundRef.current = round_data;
+      setRoundData(round_data);
+    };
+    const onDiscard = () => {
+      discardedRef.current = true;
+      setRoundData(null);
+    };
+    const onTargetProgress = ({ uploading_status }: { uploading_status: { roundId: string; progress: number } }) =>
+      setTargetUploadProgress((prev) => ({ ...prev, [uploading_status.roundId]: uploading_status.progress }));
+    const onTargetDone = ({ round_id }: { round_id: string }) => {
+      setTargetUploadProgress((prev) => ({ ...prev, [round_id]: 100 }));
+      latestRef.current.onRoundUploaded();
+    };
+    const onTargetFailed = ({ round_id, error }: { round_id: string; error: string }) => {
+      setTargetUploadProgress((prev) => ({ ...prev, [round_id]: -1 }));
+      toast({ title: "Target video upload failed", description: error, variant: "destructive" });
+    };
+    const onNotFound = () =>
+      toast({ title: "Could not open the live session", description: "This session has ended or is not yours.", variant: "destructive" });
+    const start = () => socket.emit("startSession", { sessionId, token: latestRef.current.token });
 
-  useEffect(() => {
-    if (isRecordingTriggered && !isCameraConnected) {
-      setIsRecordingTriggered(false);
-    }
-
-    if (isEndTriggered && isCameraConnected && recording) {
-      stopRecording();
-    }
-
-    let timeout: NodeJS.Timeout;
-    if (
-      isRecordingTriggered &&
-      isCameraConnected &&
-      !recording &&
-      !isEndTriggered
-    ) {
-      setIsEndTriggered(false);
-      timeout = setTimeout(() => {
-        startRecording();
-      }, 5500);
-    }
+    socket.on("connect", start);
+    socket.on("participant_join", onParticipantJoin);
+    socket.on("participant_leave", onParticipantLeave);
+    socket.on("signal", onSignal);
+    socket.on("recordingStarted", onRecordingStarted);
+    socket.on("discard_current_round", onDiscard);
+    socket.on("targetVideoUploadProgress", onTargetProgress);
+    socket.on("targetVideoUploadDone", onTargetDone);
+    socket.on("targetVideoUploadFailed", onTargetFailed);
+    socket.on("session_not_found", onNotFound);
+    if (socket.connected) start();
 
     return () => {
-      clearTimeout(timeout);
+      socket.off("connect", start);
+      socket.off("participant_join", onParticipantJoin);
+      socket.off("participant_leave", onParticipantLeave);
+      socket.off("signal", onSignal);
+      socket.off("recordingStarted", onRecordingStarted);
+      socket.off("discard_current_round", onDiscard);
+      socket.off("targetVideoUploadProgress", onTargetProgress);
+      socket.off("targetVideoUploadDone", onTargetDone);
+      socket.off("targetVideoUploadFailed", onTargetFailed);
+      socket.off("session_not_found", onNotFound);
+      closePeer();
+      socket.emit("sessionEnd", { sessionId });
     };
-  }, [
-    isCameraConnected,
-    isRecordingTriggered,
-    recording,
-    startRecording,
-    isEndTriggered,
-    stopRecording,
-  ]);
+  }, [sessionId, setIsCameraConnected, setParticipantDevices, setRoundData, setTargetUploadProgress]);
+
+  // ---------------------------------------------------------------- view
+  const copyJoinLink = async () => {
+    await navigator.clipboard.writeText(joinUrl);
+    toast({ title: "Link copied", description: "Open it on the phone that films the target." });
+  };
 
   return (
-    <div className="flex gap-4 mt-6">
-      {isRecordingTriggered &&
-        !recording &&
-        isCameraConnected &&
-        !isEndTriggered && <CountDownOverlay />}
+    <div className="relative">
+      {isCountingDown && <CountDownOverlay />}
 
-      <div className="flex gap-4 flex-1 relative">
-        <div
-          className={cn([
-            "border rounded-md overflow-hidden",
-            isCameraConnected
-              ? "absolute bottom-3 right-3 z-10 w-36 bg-black group/posture-feed"
-              : "flex-1",
-          ])}
-        >
-          <h4
-            className={cn([
-              "w-full bg-primary text-primary-foreground",
-              isCameraConnected
-                ? "absolute opacity-0 group-hover/posture-feed:opacity-100 transition-all py-1 px-2 backdrop-blur-sm"
-                : "text-center font-bold text-2xl tracking-widest",
-            ])}
-          >
-            Posture
-          </h4>
-          <div className="w-full aspect-[4/3] relative">
-            <VideoOverlayCanvas
-              keypoints={keypoints}
-              video={localVideoRef.current}
-              threshold={THRESHOLD}
-            />
-            <video
-              ref={localVideoRef}
-              autoPlay
-              playsInline
-              muted
-              width={480}
-              height={480}
-              className={cn([
-                localVideoRef?.current?.srcObject ? "w-full h-full" : "hidden",
-              ])}
-            />
-            {!localVideoRef?.current?.srcObject && (
-              <div className="w-full h-full absolute flex justify-center items-center z-10 top-0 left-0">
-                <Loader spinnerSize="lg">
-                  <></>
-                </Loader>
-              </div>
-            )}
+      <div className="surface relative aspect-video overflow-hidden bg-black/90">
+        {/* Target feed (from the phone) */}
+        <video
+          ref={remoteVideoRef}
+          autoPlay
+          playsInline
+          muted
+          className={cn("h-full w-full object-contain", !isCameraConnected && "invisible")}
+        />
+
+        {!isCameraConnected && (
+          <div className="bg-grid-pattern absolute inset-0 flex flex-col items-center justify-center gap-5 p-6 text-center text-white">
+            <div className="rounded-2xl bg-white p-3 shadow-glow">
+              <QRCodeSVG value={joinUrl} size={168} />
+            </div>
+            <div>
+              <p className="text-lg font-semibold">Connect your target camera</p>
+              <p className="mt-1 text-sm text-white/60">Scan with a phone and point it at the target face.</p>
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" onClick={copyJoinLink}>
+                <Copy size={14} /> Copy link
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => window.open(joinUrl, "target-camera", "width=900,height=520")}>
+                <ExternalLink size={14} /> Open here
+              </Button>
+            </div>
           </div>
+        )}
+
+        {/* Status badges */}
+        <div className="absolute left-3 top-3 flex gap-2">
+          {recording ? (
+            <span className="flex items-center gap-1.5 rounded-full bg-destructive px-3 py-1 text-xs font-semibold text-white">
+              <Circle size={8} className="animate-pulse fill-current" /> REC
+            </span>
+          ) : (
+            <span className="rounded-full bg-black/60 px-3 py-1 text-xs font-medium text-white backdrop-blur">
+              {isCameraConnected ? "Target live" : "Waiting for target"}
+            </span>
+          )}
         </div>
-        <div className="flex-1 border rounded-md overflow-hidden group/target-feed relative">
-          <h4
-            className={cn([
-              "w-full bg-primary text-primary-foreground",
-              isCameraConnected
-                ? "absolute opacity-0 group-hover/target-feed:opacity-100 transition-all z-10 py-1 px-2 backdrop-blur-sm"
-                : "text-center font-bold text-2xl tracking-widest",
-            ])}
-          >
-            Target
-          </h4>
-          <div className="w-full aspect-[4/3] relative">
-            <video
-              ref={remoteVideoRef}
-              autoPlay
-              playsInline
-              className={cn([isCameraConnected ? "w-full h-full" : "hidden"])}
-            />
-            {session._id && !isCameraConnected && (
-              <>
-                <div className="absolute z-20 top-0 left-0 w-full h-full flex justify-center items-center flex-col">
-                  <Skeleton className="absolute w-full h-full" />
-                </div>
-                <div className="absolute z-30 top-0 left-0 w-full h-full flex justify-center items-center flex-col">
-                  <div className="bg-white p-1 border relative">
-                    {peerConnection ? (
-                      <div
-                        className="cursor-pointer"
-                        onClick={() => {
-                          window.open(
-                            `${BASE_FRONTEND_URL}/join?session=${session._id}`,
-                            "newwindow",
-                            "width=800,height=400",
-                          );
-                          return false;
-                        }}
-                      >
-                        <QRCodeSVG
-                          value={`${BASE_FRONTEND_URL}/join?session=${session._id}`}
-                        />
-                      </div>
-                    ) : (
-                      <Loader
-                        containerClassName="w-[138px] h-[138px] flex justify-center items-center"
-                        spinnerSize="md"
-                      >
-                        <></>
-                      </Loader>
-                    )}
-                  </div>
-                  <p className="text-lg mt-3 text-center w-full font-semibold">
-                    Scan with mobile phone <br />
-                    to use as target camera
-                  </p>
-                </div>
-              </>
-            )}
-          </div>
+
+        {/* Posture camera picture-in-picture */}
+        <div
+          className={cn(
+            "absolute bottom-3 right-3 aspect-[4/3] overflow-hidden rounded-xl border border-white/15 bg-black shadow-2xl transition-all",
+            isCameraConnected ? "w-40 md:w-56" : "w-32 md:w-44",
+          )}
+        >
+          <video ref={localVideoRef} autoPlay playsInline muted className="h-full w-full object-cover" />
+          <VideoOverlayCanvas keypoints={keypoints} video={localVideoRef.current} threshold={THRESHOLD} />
+          {!cameraReady && !cameraError && (
+            <div className="absolute inset-0 grid place-items-center">
+              <Loader spinnerSize="sm" />
+            </div>
+          )}
+          {cameraError && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 p-2 text-center text-xs text-white/80">
+              <VideoOff size={18} /> Camera blocked
+            </div>
+          )}
+          <span className="absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white">Posture</span>
         </div>
       </div>
 
-      {isCameraConnected && (
-        <div className="w-[300px] grid grid-rows-[auto,1fr]">
-          <div className="mb-2 flex gap-2">
-            <Button
-              onClick={triggerStartRecording}
-              disabled={recording}
-              className="bg-green-500 hover:bg-green-400 h-8 flex-1 gap-1.5"
-            >
-              <Play fill="white" color="white" size={18} />
-              <p className="font-bold text-white">Start</p>
-            </Button>
-
-            <Button
-              onClick={triggerEndRecording}
-              disabled={!recording}
-              variant="secondary"
-              className="bg-red-500 hover:bg-red-400 h-8 flex-1 gap-1.5"
-            >
-              <Square fill="white" color="white" size={18} />
-              <p className="font-bold text-white">End</p>
-            </Button>
-
-            <Select onValueChange={(mode) => setMode(mode)} value={mode}>
-              <SelectTrigger className="w-[100px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="user">ใช้งานจริง</SelectItem>
-                <SelectItem value="control">ทดสอบ</SelectItem>
-                <SelectItem value="demo1">ตัวอย่าง 1</SelectItem>
-                <SelectItem value="demo2">ตัวอย่าง 2</SelectItem>
-                <SelectItem value="demo3">ตัวอย่าง 3</SelectItem>
-                <SelectItem value="demo4">ตัวอย่าง 4</SelectItem>
-                <SelectItem value="demo5">ตัวอย่าง 5</SelectItem>
-                <SelectItem value="demo6">ตัวอย่าง 6</SelectItem>
-                <SelectItem value="demo7">ตัวอย่าง 7</SelectItem>
-                <SelectItem value="demo8">ตัวอย่าง 8</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          <RoundDetailsTable
-            targetVideoUploadingStatus={targetVideoUploadingStatus}
-            session={session}
-            roundData={roundData}
-            isCameraConnected
-            recording={recording}
-          />
-        </div>
-      )}
+      {/* Controls */}
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        {recording ? (
+          <Button onClick={stopRecording} variant="destructive" size="lg" className="min-w-40">
+            <Square size={16} className="fill-current" /> Stop round
+          </Button>
+        ) : (
+          <Button onClick={requestStart} size="lg" className="min-w-40" disabled={!isCameraConnected || isCountingDown}>
+            <Play size={16} className="fill-current" /> {isCountingDown ? "Get ready…" : "Start round"}
+          </Button>
+        )}
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Hand size={16} className="shrink-0" />
+          Hands-free: raise your <b className="font-medium text-foreground">right</b> hand to start,{" "}
+          <b className="font-medium text-foreground">left</b> hand to stop.
+        </p>
+        {roundData && recording && <span className="sr-only">Round {roundData._id} recording</span>}
+      </div>
     </div>
   );
 };

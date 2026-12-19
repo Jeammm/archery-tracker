@@ -1,167 +1,71 @@
-import * as React from "react";
-import { Label, Pie, PieChart } from "recharts";
-
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "@/components/ui/chart";
-import { Round } from "@/types/session";
 import { useMemo } from "react";
-import { set } from "lodash";
-
-export const description = "A donut chart with text";
-
-type RoundDataItem = {
-  round: string;
-  score: number;
-  fill: string;
-};
+import { Label, Pie, PieChart } from "recharts";
+import { ChartConfig, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { cn } from "@/lib/utils";
+import { Round } from "@/types/session";
 
 export interface ChartPieProps {
   title: string;
   description: string;
   dataKey: string;
   nameKey: string;
-  chartContainerClassName?: string;
   totalLable?: string;
   round_result: Round[];
+  className?: string;
 }
 
-export function ChartPie(props: ChartPieProps) {
-  const { title, description, dataKey, nameKey, totalLable, round_result } =
-    props;
-
-  const roundData = useMemo(() => {
-    return round_result
-      .filter((round) => round.total_score && round.total_score > 0)
-      .map((round) => ({
-        round: round._id,
-        score: round.total_score,
-        fill: `var(--color-${round._id})`,
-      }));
+/** Donut of points per round, with the session total in the middle. */
+export function ChartPie({ title, description, dataKey, nameKey, totalLable, round_result, className }: ChartPieProps) {
+  const { roundData, config } = useMemo(() => {
+    const config: ChartConfig = {};
+    const roundData = round_result
+      .map((round, index) => ({ round, index }))
+      .filter(({ round }) => round.total_score && round.total_score > 0)
+      .map(({ round, index }, i) => {
+        config[round._id] = { label: `Round ${index + 1}`, color: `hsl(var(--chart-${(i % 5) + 1}))` };
+        return { round: round._id, score: round.total_score ?? 0, fill: `var(--color-${round._id})` };
+      });
+    return { roundData, config };
   }, [round_result]);
 
-  const mockRoundData = useMemo(() => {
-    return new Array(4).fill(null).map((_, index) => {
-      return {
-        round: index + 1,
-        score: Math.floor(Math.random() * 100),
-        fill: `var(--color-${index + 1})`,
-      };
-    });
-  }, []);
-
-  const total = React.useMemo(() => {
-    return roundData.reduce(
-      (acc, curr) => acc + (curr[dataKey as keyof RoundDataItem] as number),
-      0
-    );
-  }, [roundData, dataKey]);
-
-  const pieChartConfig = useMemo(() => {
-    const config = {};
-
-    round_result
-      .filter((round) => round.total_score)
-      .map((round, index) => {
-        set(config, round._id, {
-          label: `Round ${index + 1}`,
-          color: `hsl(var(--chart-${(index % 5) + 1}))`,
-        });
-      });
-
-    return config;
-  }, [round_result]);
-
-  const mockPieChartConfig = useMemo(() => {
-    const config = {};
-
-    new Array(4).fill(null).map((_, index) => {
-      set(config, index + 1, {
-        label: `Round ${index + 1}`,
-        color: `hsl(var(--chart-${(index % 5) + 1}))`,
-      });
-    });
-
-    return config;
-  }, []);
+  const total = useMemo(() => roundData.reduce((acc, curr) => acc + curr.score, 0), [roundData]);
 
   return (
-    <Card className="flex flex-col">
-      <CardHeader className="items-center pb-0">
-        <CardTitle>{title}</CardTitle>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
-      <CardContent className="flex-1 pb-0 px-0 relative">
-        {roundData.length === 0 && (
-          <div className="w-full h-full absolute top-0 left-0 bg-background/50 backdrop-blur-md z-20 flex justify-center items-center rounded-lg">
-            <p className="text-2xl italic tracking-wider -mt-20">No Data</p>
-          </div>
+    <div className={cn("surface flex flex-col", className)}>
+      <div className="p-5 pb-0">
+        <h3 className="font-semibold">{title}</h3>
+        <p className="text-sm text-muted-foreground">{description}</p>
+      </div>
+      <div className="flex flex-1 items-center justify-center p-3">
+        {roundData.length === 0 ? (
+          <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">No points scored yet</div>
+        ) : (
+          <ChartContainer config={config} className="mx-auto aspect-square h-[260px]">
+            <PieChart>
+              <ChartTooltip cursor={false} content={<ChartTooltipContent hideLabel />} />
+              <Pie data={roundData} dataKey={dataKey} nameKey={nameKey} innerRadius={62} outerRadius={90} paddingAngle={2} strokeWidth={0}>
+                <Label
+                  content={({ viewBox }) => {
+                    if (viewBox && "cx" in viewBox && "cy" in viewBox) {
+                      return (
+                        <text x={viewBox.cx} y={viewBox.cy} textAnchor="middle" dominantBaseline="middle">
+                          <tspan x={viewBox.cx} y={viewBox.cy} className="fill-foreground text-3xl font-semibold">
+                            {total.toLocaleString()}
+                          </tspan>
+                          <tspan x={viewBox.cx} y={(viewBox.cy || 0) + 22} className="fill-muted-foreground text-xs">
+                            {totalLable || dataKey}
+                          </tspan>
+                        </text>
+                      );
+                    }
+                  }}
+                />
+              </Pie>
+              <ChartLegend content={<ChartLegendContent nameKey={nameKey} />} className="flex-wrap gap-y-1" />
+            </PieChart>
+          </ChartContainer>
         )}
-        <ChartContainer
-          config={roundData.length > 0 ? pieChartConfig : mockPieChartConfig}
-          className="mx-auto aspect-square max-h-[250px]"
-        >
-          <PieChart
-            margin={{
-              bottom: 10,
-            }}
-          >
-            <ChartTooltip
-              cursor={false}
-              content={<ChartTooltipContent hideLabel />}
-            />
-            <Pie
-              data={roundData.length > 0 ? roundData : mockRoundData}
-              dataKey={dataKey}
-              nameKey={nameKey}
-              innerRadius={60}
-              strokeWidth={5}
-            >
-              <Label
-                content={({ viewBox }) => {
-                  if (viewBox && "cx" in viewBox && "cy" in viewBox) {
-                    return (
-                      <text
-                        x={viewBox.cx}
-                        y={viewBox.cy}
-                        textAnchor="middle"
-                        dominantBaseline="middle"
-                      >
-                        <tspan
-                          x={viewBox.cx}
-                          y={viewBox.cy}
-                          className="fill-foreground text-3xl font-bold"
-                        >
-                          {total.toLocaleString()}
-                        </tspan>
-                        <tspan
-                          x={viewBox.cx}
-                          y={(viewBox.cy || 0) + 24}
-                          className="fill-muted-foreground"
-                        >
-                          {totalLable || dataKey}
-                        </tspan>
-                      </text>
-                    );
-                  }
-                }}
-              />
-            </Pie>
-            <ChartLegend content={<ChartLegendContent />} />
-          </PieChart>
-        </ChartContainer>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

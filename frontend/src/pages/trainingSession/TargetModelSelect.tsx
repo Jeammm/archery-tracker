@@ -1,15 +1,14 @@
-import { Link, useNavigate } from "react-router-dom";
-
-import { TargetModel } from "@/types/constant";
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
-import { useAuth } from "@/context/AuthContext";
-import axios from "axios";
-import { Button, buttonVariants } from "@/components/ui/button";
 import { useCallback, useEffect, useState } from "react";
-import { CircleHelp, Crosshair } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { Check, Crosshair, Info, Plus } from "lucide-react";
+import { api, apiErrorMessage } from "@/services/api";
+import { toast } from "@/hooks/use-toast";
+import { TargetModel } from "@/types/constant";
+import { cn } from "@/lib/utils";
+import { useAuth } from "@/context/AuthContext";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/common/PageHeader";
 
 export const TargetModelSelect = () => {
   const navigate = useNavigate();
@@ -17,6 +16,7 @@ export const TargetModelSelect = () => {
 
   const [models, setModels] = useState<TargetModel[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isStarting, setIsStarting] = useState<boolean>(false);
   const [selectedModel, setSelectedModel] = useState<TargetModel | null>(null);
 
   const onClickModel = (model: TargetModel) => {
@@ -28,152 +28,157 @@ export const TargetModelSelect = () => {
   };
 
   const onClickStart = async (modelData: TargetModel) => {
+    if (isStarting) return;
+    setIsStarting(true);
     try {
-      const response = await axios.post(
-        `${BASE_BACKEND_URL}/sessions`,
+      const response = await api.post(
+        "/sessions",
         { model: modelData.model },
         {
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${user?.token || ""}`,
           },
-        }
+        },
       );
 
       navigate(`/trainingSession/live/${response.data._id}`);
     } catch (error) {
       console.error(`error selecting target model: ${error}`);
+      toast({ title: "Couldn't start the session", description: apiErrorMessage(error), variant: "destructive" });
+      setIsStarting(false);
     }
   };
 
   const fetchModels = useCallback(async () => {
     try {
-      const response = await axios.get(`${BASE_BACKEND_URL}/models`, {
-        headers: {
-          Authorization: `Bearer ${user?.token || ""}`,
-        },
-      });
-
+      const response = await api.get("/models");
       setModels(response.data);
     } catch (error) {
       console.error(`error fetching target model: ${error}`);
+      toast({ title: "Couldn't load target models", description: apiErrorMessage(error), variant: "destructive" });
     }
     setIsLoading(false);
-  }, [user]);
+  }, []);
 
   useEffect(() => {
     fetchModels();
   }, [fetchModels]);
 
   return (
-    <div>
-      <h1 className="text-4xl font-bold">Target Model</h1>
-      <p className="mt-2 text-muted-foreground">
-        Select your target model for this training session
-      </p>
-      <div className="flex gap-2 text-muted-foreground mt-2 text-sm">
-        <p>Missing a model?</p>
-        <Link
-          to="/models/create"
-          className={buttonVariants({ variant: "link", size: "no-space" })}
-        >
-          Add a new target model
-        </Link>
-      </div>
-      <div className="grid gap-3 grid-cols-1 md:grid-cols-2 mt-6">
+    <div className="flex flex-col gap-6 pb-28">
+      <PageHeader
+        eyebrow="New session"
+        title="Choose your target"
+        description="Pick the target face you're shooting at today. It's used to locate the bullseye and score each arrow."
+        actions={
+          <Button asChild variant="outline">
+            <Link to="/models/create">
+              <Plus size={16} /> New target model
+            </Link>
+          </Button>
+        }
+      />
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 md:gap-6">
         {isLoading
-          ? [...Array(4)].map((_, index) => {
-              return (
-                <div
-                  className={cn([
-                    "flex border p-4 gap-4 rounded-lg cursor-pointer hover:bg-secondary relative",
-                  ])}
-                  key={`skeleton-${index}`}
-                >
-                  <Skeleton className="h-[120px] w-[120px] rounded-md border" />
-                  <div className="flex-1">
-                    <Skeleton className="h-[22px] w-[150px]" />
-                    <Skeleton className="mt-2 h-[28px] w-full" />
-                    <Skeleton className="mt-2 h-[20px] w-[100px]" />
-                    <Skeleton className="mt-2 h-[20px] w-[150px]" />
-                  </div>
+          ? [...Array(3)].map((_, index) => (
+              <div className="surface overflow-hidden" key={`skeleton-${index}`}>
+                <Skeleton className="aspect-[4/3] w-full rounded-none bg-muted" />
+                <div className="space-y-2 p-4">
+                  <Skeleton className="h-5 w-40 bg-muted" />
+                  <Skeleton className="h-4 w-28 bg-muted" />
                 </div>
-              );
-            })
+              </div>
+            ))
           : models.map((model) => {
               const isSelected = model._id === selectedModel?._id;
               return (
                 <div
-                  className={cn([
-                    "flex border p-4 gap-4 rounded-lg cursor-pointer relative hover:bg-secondary",
-                    isSelected && "border-primary",
-                  ])}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  className={cn(
+                    "surface group relative cursor-pointer overflow-hidden text-left outline-none transition-all hover:-translate-y-0.5 hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring",
+                    isSelected && "border-primary shadow-glow hover:border-primary",
+                  )}
                   onClick={() => onClickModel(model)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onClickModel(model);
+                    }
+                  }}
                   key={model.model}
                 >
-                  <img
-                    src={model.model_path}
-                    alt={model.model}
-                    className="object-cover h-[120px] aspect-square rounded-md"
-                  />
-                  <div className="flex-1">
-                    <div className="flex justify-between w-full">
-                      <Badge variant={!isSelected ? "secondary" : "default"}>
-                        <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
-                        <p className="ml-2.5">Olympic Standard</p>
-                      </Badge>
-                      <Button
-                        variant="ghost"
-                        size="no-space"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          navigate(`/models/${model.model}`);
-                        }}
-                      >
-                        <CircleHelp
-                          size={18}
-                          className="text-muted-foreground"
-                        />
-                      </Button>
+                  <div className="relative aspect-[4/3] overflow-hidden bg-muted">
+                    <img src={model.model_path} alt={model.model_name} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
+                    <span
+                      className={cn(
+                        "absolute right-3 top-3 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white/80 bg-black/30 text-primary-foreground backdrop-blur transition-all",
+                        isSelected && "border-primary bg-primary",
+                      )}
+                    >
+                      {isSelected && <Check size={16} strokeWidth={3} />}
+                    </span>
+                  </div>
+                  <div className="flex items-start justify-between gap-3 p-4">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold">{model.model_name}</p>
+                      <p className="mt-0.5 text-sm text-muted-foreground">
+                        {model.rings_amount} rings · bullseye {model.bullseye_point[0]}, {model.bullseye_point[1]}
+                      </p>
                     </div>
-                    <p className="text-lg font-semibold mt-1">
-                      {model.model_name}
-                    </p>
-                    <p className="text-muted-foreground text-sm">
-                      Rings: {model.rings_amount}
-                    </p>
-                    <p className="text-muted-foreground text-sm">
-                      Bullseye:{" "}
-                      {`[X: ${model.bullseye_point[0]}, Y: ${model.bullseye_point[1]}]`}
-                    </p>
-                    <p className="text-muted-foreground text-sm">
-                      Created By: {model.created_by}
-                    </p>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="-mr-2 -mt-1 shrink-0 text-muted-foreground"
+                      aria-label={`About ${model.model_name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/models/${model.model}`);
+                      }}
+                    >
+                      <Info size={18} />
+                    </Button>
                   </div>
                 </div>
               );
             })}
+
+        {!isLoading && (
+          <Link
+            to="/models/create"
+            className="flex min-h-[200px] flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-border p-6 text-center text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-muted">
+              <Plus size={20} />
+            </span>
+            <span>
+              <span className="block font-medium text-foreground">Add a target model</span>
+              <span className="text-sm">Upload a photo of your own target face</span>
+            </span>
+          </Link>
+        )}
       </div>
 
-      <div className="w-screen h-20" />
-
+      {/* Sticky start bar */}
       <div
-        className={cn([
-          "fixed w-screen left-0 slide-in-from-bottom-20 transition-all",
-          selectedModel ? "bottom-4" : "-bottom-20",
-        ])}
+        className={cn(
+          "fixed inset-x-0 bottom-0 z-30 px-4 pb-4 transition-all duration-300 lg:left-64 md:px-8",
+          selectedModel ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-full opacity-0",
+        )}
       >
-        <div className="max-w-[1344px] w-[calc(100%-24px)] py-2 px-6 flex justify-between items-center mx-auto  bg-primary rounded-md">
-          <p className="text-lg font-semibold text-primary-foreground">
-            Selected Model : {selectedModel?.model_name || ""}
-          </p>
-          <Button
-            className="ml-auto font-semibold pr-6"
-            size="lg"
-            variant="outline"
-            onClick={() => selectedModel && onClickStart(selectedModel)}
-          >
-            Start Now <Crosshair size={18} className="ml-2" />
+        <div className="surface mx-auto flex max-w-3xl items-center gap-3 bg-card/90 p-2 pl-4 shadow-2xl">
+          {selectedModel && (
+            <img src={selectedModel.model_path} alt="" className="hidden h-10 w-10 rounded-lg object-cover sm:block" />
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="eyebrow">Selected target</p>
+            <p className="truncate font-medium">{selectedModel?.model_name || ""}</p>
+          </div>
+          <Button size="lg" className="shrink-0 px-5" disabled={isStarting} onClick={() => selectedModel && onClickStart(selectedModel)}>
+            <Crosshair size={18} /> {isStarting ? "Starting…" : "Start session"}
           </Button>
         </div>
       </div>

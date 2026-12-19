@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: celery-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: celery-worker
+  template:
+    metadata:
+      labels:
+        app: celery-worker
+    spec:
+      containers:
+        - name: celery
+          image: ghcr.io/jeammm/archery-backend:d73ed20
+          command: ["celery", "-A", "run.celery", "worker", "--loglevel=info", "--concurrency=2"]
+          envFrom:
+            - configMapRef: { name: archery-config }
+            - secretRef: { name: archery-secrets }
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              # Two 1080p videos analyzed in parallel (OpenCV + MediaPipe).
+              memory: 3Gi
+          volumeMounts:
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 10Gi

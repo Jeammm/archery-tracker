@@ -1,110 +1,53 @@
-import { Bar, BarChart, CartesianGrid, LabelList, XAxis } from "recharts";
-
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "@/components/ui/chart";
+import { useMemo } from "react";
+import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts";
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { cn } from "@/lib/utils";
 import { Round } from "@/types/session";
-import { useMemo } from "react";
 
 interface GeneralShotDataChartProps {
   round_result: Round[];
+  className?: string;
 }
 
-export function GeneralShotDataChart(props: GeneralShotDataChartProps) {
-  const { round_result } = props;
+const chartConfig = {
+  score: { label: "Score", color: "hsl(var(--chart-1))" },
+};
 
-  const chartConfig = {
-    score: {
-      label: "Score",
-      color: "hsl(var(--chart-1))",
-    },
-  };
-
+/** Score of every shot in the session, in order. */
+export function GeneralShotDataChart({ round_result, className }: GeneralShotDataChartProps) {
   const roundData = useMemo(() => {
-    const roundsData: { shotNo: number; score: number }[] = [];
-
-    round_result.map((round) => {
-      round.score?.map((hit) => {
-        roundsData.push({
-          shotNo: hit.id,
-          score: hit.score,
-        });
-      });
+    const data: { shot: string; score: number }[] = [];
+    round_result.forEach((round, roundIndex) => {
+      round.score?.forEach((hit) => data.push({ shot: `R${roundIndex + 1}·${hit.id}`, score: hit.score }));
     });
-    return roundsData;
+    return data;
   }, [round_result]);
 
-  const mockRoundData = useMemo(() => {
-    return new Array(15).fill(null).map((_, index) => {
-      return {
-        shotNo: index,
-        score: Math.floor(Math.random() * 10),
-      };
-    });
-  }, []);
+  const isEmpty = roundData.length === 0;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Shot Statistic</CardTitle>
-        <CardDescription>Your Shot Statistic</CardDescription>
-      </CardHeader>
-      <CardContent className="relative">
-        {roundData.length === 0 && (
-          <div className="w-full h-full absolute top-0 left-0 bg-background/50 backdrop-blur-md z-20 flex justify-center items-center rounded-lg">
-            <p className="text-2xl italic tracking-wider -mt-20">
-              No shot data detected
-            </p>
-          </div>
+    <div className={cn("surface flex flex-col", className)}>
+      <div className="p-5 pb-0">
+        <h3 className="font-semibold">Shot scores</h3>
+        <p className="text-sm text-muted-foreground">Every arrow in this session</p>
+      </div>
+      <div className="relative flex-1 px-2 pb-3 pt-4">
+        {isEmpty ? (
+          <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">No shots detected yet</div>
+        ) : (
+          <ChartContainer config={chartConfig} className="aspect-auto h-[240px] w-full">
+            <BarChart accessibilityLayer data={roundData} margin={{ top: 20, left: 0, right: 8 }} barCategoryGap="20%">
+              <CartesianGrid vertical={false} strokeDasharray="3 3" />
+              <XAxis dataKey="shot" tickLine={false} axisLine={false} tickMargin={8} fontSize={11} interval="preserveStartEnd" />
+              <YAxis tickLine={false} axisLine={false} width={28} domain={[0, 10]} ticks={[0, 5, 10]} fontSize={11} />
+              <ChartTooltip cursor={{ fill: "hsl(var(--muted))", opacity: 0.5 }} content={<ChartTooltipContent />} />
+              <Bar dataKey="score" fill="var(--color-score)" radius={[6, 6, 0, 0]} maxBarSize={36}>
+                {roundData.length <= 30 && <LabelList position="top" offset={8} className="fill-muted-foreground" fontSize={11} />}
+              </Bar>
+            </BarChart>
+          </ChartContainer>
         )}
-        <ChartContainer
-          config={chartConfig}
-          className={cn(["h-[250px] aspect-auto"])}
-        >
-          <BarChart
-            accessibilityLayer
-            data={roundData.length > 0 ? roundData : mockRoundData}
-            margin={{
-              top: 20,
-            }}
-            barGap={4}
-          >
-            <CartesianGrid vertical={false} />
-            <XAxis
-              tickMargin={0}
-              tickLine={true}
-              axisLine={true}
-              tickFormatter={(value) => value}
-            />
-            <ChartTooltip
-              cursor={false}
-              content={<ChartTooltipContent hideLabel />}
-            />
-            <Bar
-              dataKey="score"
-              fill={`var(--color-score)`}
-              radius={[2, 2, 0, 0]}
-            >
-              <LabelList
-                position="top"
-                offset={12}
-                className="fill-foreground"
-                fontSize={10}
-              />
-            </Bar>
-          </BarChart>
-        </ChartContainer>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }

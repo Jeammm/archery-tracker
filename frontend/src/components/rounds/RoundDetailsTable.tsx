@@ -1,208 +1,122 @@
-import { Loader } from "@/components/ui/loader";
 import { Progress } from "@/components/ui/progress";
 import { useTimeElapsed } from "@/hooks/useTimeElapsed";
 import { cn } from "@/lib/utils";
 import { Round, Session } from "@/types/session";
-import { useMemo } from "react";
+import { roundPhase } from "@/utils/roundStatus";
+import { StatusPill } from "./StatusPill";
+import { Target } from "lucide-react";
 
 interface RoundDetailsTableProps {
-  targetVideoUploadingStatus: Record<string, number>;
-  session: Session | null;
+  session: Session;
   roundData: Round | null;
-  isCameraConnected?: boolean;
-  containerClassName?: string;
   recording: boolean;
+  isCameraConnected: boolean;
+  /** round id -> percent (target phone), -1 = failed */
+  targetUploadProgress: Record<string, number>;
+  /** round id -> percent (this device), -1 = failed */
+  poseUploadProgress: Record<string, number>;
+  className?: string;
 }
 
+const RecordingRow = ({ index, startedAt }: { index: number; startedAt?: string }) => {
+  const { elapsedTime, timeReady } = useTimeElapsed({ startDatetime: startedAt });
+  return (
+    <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-3">
+      <div className="flex items-center justify-between">
+        <p className="font-medium">Round {index}</p>
+        <StatusPill phase="recording" />
+      </div>
+      <p className="mt-1 font-mono text-2xl tabular-nums">{timeReady ? elapsedTime : "00:00:00"}</p>
+    </div>
+  );
+};
+
+const UploadBar = ({ label, value }: { label: string; value: number | undefined }) => (
+  <div className="space-y-1">
+    <div className="flex justify-between text-xs text-muted-foreground">
+      <span>{label}</span>
+      <span className={cn(value === -1 && "text-destructive")}>
+        {value === undefined ? "waiting" : value === -1 ? "failed" : value >= 100 ? "done" : `${value}%`}
+      </span>
+    </div>
+    <Progress value={value === -1 ? 100 : value ?? 0} className={cn("h-1.5", value === -1 && "[&>div]:bg-destructive")} />
+  </div>
+);
+
 export const RoundDetailsTable = (props: RoundDetailsTableProps) => {
-  const {
-    targetVideoUploadingStatus,
-    session,
-    roundData,
-    isCameraConnected,
-    containerClassName,
-    recording,
-  } = props;
-
-  const { elapsedTime, timeReady } = useTimeElapsed({
-    startDatetime: roundData?.created_at,
-  });
-
-  const isTableEmpty = useMemo(() => {
-    return (
-      Object.keys(targetVideoUploadingStatus).length === 0 &&
-      session?.round_result.length === 0 &&
-      !roundData
-    );
-  }, [roundData, session?.round_result.length, targetVideoUploadingStatus]);
+  const { session, roundData, recording, isCameraConnected, targetUploadProgress, poseUploadProgress, className } = props;
+  // The round being recorded already exists server-side (status LIVE); show it as the live row.
+  const rounds = session.round_result.filter((r) => !(recording && roundData && r._id === roundData._id));
+  const isEmpty = rounds.length === 0 && !recording;
 
   return (
-    <div
-      className={cn([
-        "rounded-md border flex flex-col flex-1",
-        containerClassName,
-      ])}
-    >
-      <div className="border-b p-2 bg-primary text-primary-foreground rounded-t-md">
-        <h3 className="font-bold">Rounds Detail</h3>
+    <div className={cn("surface flex min-h-[220px] flex-col", className)}>
+      <div className="flex items-center justify-between border-b border-border/60 px-4 py-3">
+        <h3 className="font-semibold">Rounds</h3>
+        <span className="text-xs text-muted-foreground">{rounds.length} recorded</span>
       </div>
 
-      <div className="p-2 h-1 flex-1 overflow-scroll">
-        <div
-          className={cn([
-            "gap-2 flex-1 flex-col flex",
-            isTableEmpty ? "h-[150px]" : "h-1",
-          ])}
-        >
-          {isTableEmpty && (
-            <div className="w-full flex justify-center items-center flex-1">
-              <p className="tracking-wider font-bold text-lg h-fit">
-                {isCameraConnected
-                  ? "START YOUR FIRST ROUND!"
-                  : "CONNECT THE CAMERA BEFORE START"}
-              </p>
-            </div>
-          )}
+      <div className="flex-1 space-y-2 overflow-y-auto p-3">
+        {isEmpty && (
+          <div className="flex h-full min-h-[150px] flex-col items-center justify-center gap-2 text-center text-muted-foreground">
+            <Target size={28} className="text-primary/70" />
+            <p className="text-sm">
+              {isCameraConnected ? "Raise your right hand or press Start to record your first round." : "Connect the target camera to begin."}
+            </p>
+          </div>
+        )}
 
-          {recording && (
-            <div className="rounded-md p-2 border animate-blink h-[90px]">
-              <p>
-                {`Round
-              ${
-                (session?.round_result.length || 0) +
-                1 +
-                Object.keys(targetVideoUploadingStatus).length
-              }
-              is Recording!`}
-              </p>
-              {timeReady ? (
-                <p>Elapse Time: {elapsedTime}</p>
-              ) : (
-                <p>Starting...</p>
+        {recording && <RecordingRow index={rounds.length + 1} startedAt={roundData?.created_at} />}
+
+        {[...rounds].reverse().map((round, i) => {
+          const phase = roundPhase(round);
+          const number = rounds.length - i;
+          const showUploads = phase === "uploading";
+          const first = round.score?.[0];
+          return (
+            <div key={round._id} className="rounded-xl border border-border/70 bg-background/40 p-3">
+              <div className="flex items-center justify-between">
+                <p className="font-medium">Round {number}</p>
+                <StatusPill phase={phase} />
+              </div>
+
+              {showUploads && (
+                <div className="mt-3 space-y-2">
+                  <UploadBar label="Posture video" value={poseUploadProgress[round._id]} />
+                  <UploadBar label="Target video" value={targetUploadProgress[round._id]} />
+                </div>
+              )}
+
+              {phase === "done" && (
+                <div className="mt-3 flex items-center gap-3">
+                  <div className="grid flex-1 grid-cols-3 gap-2 text-center">
+                    <div className="rounded-lg bg-muted/60 py-1.5">
+                      <p className="text-lg font-semibold tabular-nums">{round.score?.length ?? 0}</p>
+                      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Shots</p>
+                    </div>
+                    <div className="rounded-lg bg-muted/60 py-1.5">
+                      <p className="text-lg font-semibold tabular-nums">{round.total_score ?? 0}</p>
+                      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Score</p>
+                    </div>
+                    <div className="rounded-lg bg-muted/60 py-1.5">
+                      <p className="text-lg font-semibold tabular-nums">{Math.round((round.accuracy ?? 0) * 100)}%</p>
+                      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Accuracy</p>
+                    </div>
+                  </div>
+                  {first?.target_image_url && (
+                    <img src={first.target_image_url} alt="" className="h-14 w-14 rounded-lg border object-cover" />
+                  )}
+                </div>
+              )}
+
+              {phase === "failed" && (
+                <p className="mt-2 line-clamp-2 text-xs text-destructive">
+                  {round.target_error_message || round.pose_error_message || round.capture_error_message || "Processing failed"}
+                </p>
               )}
             </div>
-          )}
-
-          {Object.keys(targetVideoUploadingStatus)
-            .filter(
-              (round) =>
-                !session?.round_result?.some((result) => result._id === round)
-            )
-            .map((round, index) => {
-              return (
-                <div
-                  className="bg-secondary text-secondary-foreground rounded-md p-2 border border-l-amber-600 border-l-4"
-                  key={`uploading-round-${round}`}
-                >
-                  <p className="font-extrabold">
-                    Round : {(session?.round_result.length || 0) + index + 1}{" "}
-                    Uploading...
-                  </p>
-                  <Progress value={targetVideoUploadingStatus[round]} />
-                </div>
-              );
-            })
-            .reverse()}
-
-          {session?.round_result
-            .map((round, index) => {
-              return (
-                <div
-                  className={cn([
-                    "bg-secondary text-secondary-foreground rounded-sm p-2 border flex border-l-green-500 border-l-4",
-                    isCameraConnected
-                      ? "flex-col"
-                      : "justify-between items-center",
-                  ])}
-                  key={`uploaded-round-${round._id}`}
-                >
-                  <div>
-                    <p className="font-extrabold">Round : {index + 1}</p>
-                    <div className="flex gap-1.5 items-center">
-                      <p>Posture Video : </p>
-                      {round.pose_status === "FAILURE" ? (
-                        <p className="text-muted-foreground">Failed</p>
-                      ) : round.pose_status !== "SUCCESS" ? (
-                        <Loader containerClassName="w-fit" spinnerSize="sm">
-                          <p className="text-muted-foreground">Processing...</p>
-                        </Loader>
-                      ) : (
-                        <p className="text-muted-foreground">Success</p>
-                      )}
-                    </div>
-                    <div className="flex gap-1.5 items-center">
-                      <p>Target Video : </p>
-                      {round.target_status === "FAILURE" ? (
-                        <p className="text-muted-foreground">Failed</p>
-                      ) : round.target_status !== "SUCCESS" ? (
-                        <Loader containerClassName="w-fit" spinnerSize="sm">
-                          <p className="text-muted-foreground">Processing...</p>
-                        </Loader>
-                      ) : (
-                        <p className="text-muted-foreground">Success</p>
-                      )}
-                    </div>
-                  </div>
-                  <div
-                    className={cn([
-                      "flex gap-2",
-                      isCameraConnected ? "flex-col" : "",
-                    ])}
-                  >
-                    {round.score && (
-                      <div
-                        className={cn([
-                          isCameraConnected
-                            ? "border-t pt-1 mt-1"
-                            : "border-l px-2",
-                        ])}
-                      >
-                        <p>
-                          Shot :{" "}
-                          <span className="text-muted-foreground">
-                            {round.score.length || 0}
-                          </span>
-                        </p>
-                        <p>
-                          Total Score :{" "}
-                          <span className="text-muted-foreground">
-                            {round.total_score}
-                          </span>
-                        </p>
-                        <p>
-                          Accuracy :{" "}
-                          <span className="text-muted-foreground">
-                            {round.accuracy}
-                          </span>
-                        </p>
-                      </div>
-                    )}
-                    <div className="flex gap-1">
-                      {round?.score?.[0]?.pose_image_url && (
-                        <div className="h-[80px] w-auto rounded-sm border aspect-square overflow-hidden">
-                          <img
-                            src={round.score[0].pose_image_url}
-                            alt="posture"
-                            className="object-cover w-full h-full"
-                          />
-                        </div>
-                      )}
-                      {round?.score?.[0]?.target_image_url && (
-                        <div className="h-[80px] w-auto rounded-sm border aspect-square overflow-hidden">
-                          <img
-                            src={round.score[0].target_image_url}
-                            alt="target"
-                            className="object-cover w-full h-full"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-            .reverse()}
-        </div>
+          );
+        })}
       </div>
     </div>
   );

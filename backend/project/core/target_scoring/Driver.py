@@ -1,10 +1,10 @@
-from project.core.target_scoring.TargetModel import get_target_model_path
 from project.core.target_scoring.VideoAnalyzer import VideoAnalyzer
 from project.core.target_scoring.Sketcher import Sketcher
 import cv2
 import numpy as np
 from datetime import datetime, timezone
 import requests
+from project import storage
 
 def process_target_video_data(input_filepath, output_filepath, model_data):
   # video input
@@ -13,9 +13,11 @@ def process_target_video_data(input_filepath, output_filepath, model_data):
   display_in_cm = True
   
   # model input
-  image_url = model_data['model_path']
-  response = requests.get(image_url)
-  image_array = np.frombuffer(response.content, np.uint8)
+  if model_data.get('image_key'):
+    image_bytes = storage.get_bytes(model_data['image_key'])
+  else:  # legacy documents stored a public image URL
+    image_bytes = requests.get(model_data['model_path'], timeout=30).content
+  image_array = np.frombuffer(image_bytes, np.uint8)
   model = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
   bullseye_point = model_data['bullseye_point']
   inner_diameter_px = model_data['inner_diameter_px']

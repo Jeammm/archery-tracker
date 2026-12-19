@@ -1,17 +1,9 @@
-import { useAuth } from "@/context/AuthContext";
+import { Trash2 } from "lucide-react";
+import { api, apiErrorMessage } from "@/services/api";
 import { toast } from "@/hooks/use-toast";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
 import { SetStateActionType } from "@/types/constant";
 import { Hit } from "@/types/session";
-import axios from "axios";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Button } from "../ui/button";
 
 interface DeleteShotModalProps {
@@ -23,65 +15,43 @@ interface DeleteShotModalProps {
 }
 
 export const DeleteShotModal = (props: DeleteShotModalProps) => {
-  const { user } = useAuth();
-
-  const {
-    hit,
-    setIsDeleteShotModalOpen,
-    isDeleteShotModalOpen,
-    roundId,
-    fetchSessionData,
-  } = props;
+  const { hit, setIsDeleteShotModalOpen, isDeleteShotModalOpen, roundId, fetchSessionData } = props;
 
   const submitDeleteShot = async () => {
     if (!hit) {
       return;
     }
     try {
-      await axios.delete(
-        `${BASE_BACKEND_URL}/delete-shot/${roundId}/${hit.id}`,
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
-      );
-      toast({
-        title: "Remove shot data successfully!",
-        description: "Your shot detail has been removed.",
-        variant: "success",
-      });
+      await api.delete(`/rounds/${roundId}/shots/${hit.id}`);
+      toast({ title: "Shot removed", description: "The round's score has been updated.", variant: "success" });
       fetchSessionData();
     } catch (error) {
-      toast({
-        title: "Remove shot data Failed",
-        description: `Error: ${error}`,
-        variant: "destructive",
-      });
+      toast({ title: "Couldn't remove the shot", description: apiErrorMessage(error), variant: "destructive" });
     }
   };
 
   return (
-    <Dialog
-      modal
-      open={isDeleteShotModalOpen}
-      onOpenChange={setIsDeleteShotModalOpen}
-    >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Remove Wrong Shot</DialogTitle>
+    <Dialog modal open={isDeleteShotModalOpen} onOpenChange={setIsDeleteShotModalOpen}>
+      <DialogContent className="sm:max-w-[420px]">
+        <DialogHeader className="items-center text-center sm:items-start sm:text-left">
+          <span className="mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-destructive/15 text-destructive">
+            <Trash2 size={20} />
+          </span>
+          <DialogTitle>Remove shot {hit?.id ?? ""}?</DialogTitle>
           <DialogDescription>
-            Are you ssure you want to remove this shot?
+            {hit ? `This ${hit.score}-point shot will be removed from the round. ` : ""}This can't be undone.
           </DialogDescription>
         </DialogHeader>
-        <div className="ml-auto flex gap-2 flex-col xs:flex-row">
-          <DialogClose className="w-fit mt-4" asChild>
-            <Button variant="secondary">Cancel</Button>
+        <DialogFooter className="gap-2">
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
           </DialogClose>
-          <DialogClose className="w-fit mt-4" asChild>
-            <Button onClick={submitDeleteShot}>Remove</Button>
+          <DialogClose asChild>
+            <Button variant="destructive" onClick={submitDeleteShot}>
+              Remove shot
+            </Button>
           </DialogClose>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

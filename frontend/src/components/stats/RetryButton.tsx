@@ -1,17 +1,12 @@
-import { useAuth } from "@/context/AuthContext";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
-import axios from "axios";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button } from "../ui/button";
 import { RefreshCw, TriangleAlert } from "lucide-react";
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "../ui/accordion";
+import { api, apiErrorMessage } from "@/services/api";
+import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { Round } from "@/types/session";
+import { Button } from "../ui/button";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "../ui/accordion";
 
 interface SessionDataProps {
   round: Round;
@@ -22,80 +17,72 @@ interface SessionDataProps {
 }
 
 export const RetryButton = (props: SessionDataProps) => {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const { round, className, refreshAfterRetry, fetchSessionsData } = props;
+  const [isRetrying, setIsRetrying] = useState(false);
 
   const onClickRetryProcess = async (event: React.MouseEvent<HTMLElement>) => {
     event.stopPropagation();
+    setIsRetrying(true);
     try {
-      await axios.post(
-        `${BASE_BACKEND_URL}/process-target/${round._id}`,
-        {},
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
-      );
+      await api.post(`/rounds/${round._id}/process`, {});
+      toast({ title: "Re-processing started", description: "This round will update automatically when it's done.", variant: "success" });
       refreshAfterRetry && navigate(0);
       fetchSessionsData && fetchSessionsData();
     } catch (error) {
-      console.error("Error ending session:", error);
+      toast({ title: "Couldn't restart processing", description: apiErrorMessage(error), variant: "destructive" });
+    } finally {
+      setIsRetrying(false);
     }
   };
 
   return (
-    <Button
-      onClick={onClickRetryProcess}
-      className={cn(["gap-2", className])}
-      variant="destructive"
-    >
-      <RefreshCw />
-      Retry
+    <Button onClick={onClickRetryProcess} className={cn("shrink-0", className)} variant="outline" size="sm" disabled={isRetrying}>
+      <RefreshCw size={14} className={cn(isRetrying && "animate-spin")} />
+      {isRetrying ? "Retrying…" : "Retry"}
     </Button>
   );
 };
 
 export const ProcessingFailed = (props: SessionDataProps) => {
   const { round, containerClassName } = props;
+  const errors = [
+    { label: "Posture", message: round.pose_error_message },
+    { label: "Target", message: round.target_error_message },
+    { label: "Capture", message: round.capture_error_message },
+  ].filter((e) => e.message);
 
   return (
-    <div
-      className={cn([
-        "mt-4 border p-6 border-l-4 border-l-red-500 rounded-sm",
-        containerClassName,
-      ])}
-    >
-      <div className="flex justify-between items-center">
-        <div>
-          <div className="flex gap-2 text-red-500 items-center">
+    <div className={cn("surface relative mt-4 overflow-hidden border-destructive/30 p-4 md:p-5", containerClassName)}>
+      <span className="absolute inset-y-0 left-0 w-1 bg-destructive" aria-hidden />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-destructive/15 text-destructive">
             <TriangleAlert size={18} />
-            <p>There was an error during processing video data</p>
+          </span>
+          <div>
+            <p className="font-medium">We couldn't analyze this round</p>
+            <p className="text-sm text-muted-foreground">Something went wrong while processing the videos. You can try again.</p>
           </div>
-          <p className="text-muted-foreground text-sm italic">
-            You can try re-processing the video, but I bet it will not work
-            anymore
-          </p>
         </div>
         <RetryButton {...props} />
       </div>
-      <Accordion type="single" collapsible>
-        <AccordionItem value="errorMessage">
-          <AccordionTrigger>Errors</AccordionTrigger>
-          <AccordionContent>
-            {round.pose_error_message && (
-              <p>Posture: {round.pose_error_message}</p>
-            )}
-            {round.target_error_message && (
-              <p>Target: {round.target_error_message}</p>
-            )}
-            {round.capture_error_message && (
-              <p>Capture: {round.capture_error_message}</p>
-            )}
-          </AccordionContent>
-        </AccordionItem>
-      </Accordion>
+      {errors.length > 0 && (
+        <Accordion type="single" collapsible className="mt-2">
+          <AccordionItem value="errorMessage" className="border-b-0">
+            <AccordionTrigger className="py-2 text-sm text-muted-foreground hover:no-underline">Error details</AccordionTrigger>
+            <AccordionContent>
+              <div className="space-y-1 rounded-xl bg-muted/60 p-3 font-mono text-xs">
+                {errors.map(({ label, message }) => (
+                  <p key={label} className="break-words">
+                    <span className="text-muted-foreground">{label}:</span> {message}
+                  </p>
+                ))}
+              </div>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      )}
     </div>
   );
 };

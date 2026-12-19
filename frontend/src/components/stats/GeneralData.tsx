@@ -1,16 +1,9 @@
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableFooter,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { Round, Session } from "@/types/session";
-import { Loader } from "../ui/loader";
-import { calculateAccumulatedScore, formatTTS } from "@/utils/formatScore";
 import { format } from "date-fns";
+import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Round, Session } from "@/types/session";
+import { calculateAccumulatedScore, formatTTS } from "@/utils/formatScore";
+import { StatusPill } from "../rounds/StatusPill";
+import { ScoreBadge } from "./ScoreBadge";
 import { ChartPie } from "../chart-pie";
 import { GeneralShotDataChart } from "../charts/GeneralShotDataChart";
 
@@ -18,159 +11,132 @@ interface GeneralDataProps {
   sessionData: Session;
 }
 
-export const GeneralData = (props: GeneralDataProps) => {
-  const { sessionData } = props;
+const ROUND_CELL = "border-r border-border/50 text-center font-medium";
 
+/** Overview tab: per-round scorecard plus shot and round charts. */
+export const GeneralData = ({ sessionData }: GeneralDataProps) => {
   const { round_result } = sessionData;
-
   const accumulatedScore = calculateAccumulatedScore(round_result);
 
-  const getTotalScore = (round: Round) => {
-    return round.score?.reduce((sum, obj) => sum + obj.score, 0) || 1;
-  };
+  const getTotalScore = (round: Round) => round.score?.reduce((sum, obj) => sum + obj.score, 0) || 1;
 
   return (
-    <div className="mt-1 md:mt-6">
-      <Table className="border">
-        <TableHeader>
-          <TableRow>
-            <TableHead className="text-center">Round</TableHead>
-            <TableHead className="text-center">Shot</TableHead>
-            <TableHead className="text-center">Time</TableHead>
-            <TableHead>TTS</TableHead>
-            <TableHead className="text-center">Score</TableHead>
-            <TableHead className="text-center">Total</TableHead>
-            <TableHead className="text-center">Sum</TableHead>
-          </TableRow>
-        </TableHeader>
+    <div className="flex flex-col gap-6">
+      <div className="surface overflow-hidden">
+        <div className="flex items-center justify-between border-b border-border/60 px-5 py-4">
+          <div>
+            <h3 className="font-semibold">Scorecard</h3>
+            <p className="text-sm text-muted-foreground">Every shot, round by round</p>
+          </div>
+        </div>
+        <Table>
+          <TableHeader className="bg-muted/40">
+            <TableRow className="border-border/60 hover:bg-transparent [&>th]:h-10 [&>th]:text-xs [&>th]:font-medium [&>th]:uppercase [&>th]:tracking-wider">
+              <TableHead className="text-center">Round</TableHead>
+              <TableHead className="text-center">Shot</TableHead>
+              <TableHead className="text-center">Time</TableHead>
+              <TableHead className="text-center">TTS</TableHead>
+              <TableHead className="text-center">Score</TableHead>
+              <TableHead className="text-center">Round total</TableHead>
+              <TableHead className="text-center">Running</TableHead>
+            </TableRow>
+          </TableHeader>
 
-        {round_result.map((round, roundNo) => {
-          if (round.target_status === "FAILURE") {
+          {round_result.map((round, roundNo) => {
+            if (round.target_status === "FAILURE") {
+              return (
+                <TableBody key={`failed-${round._id}`} className="border-y border-border/50">
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell className={ROUND_CELL}>{roundNo + 1}</TableCell>
+                    <TableCell className="text-center text-xs text-destructive" colSpan={3}>
+                      {round.target_error_message}
+                      {round.pose_error_message}
+                    </TableCell>
+                    <TableCell className="text-center" colSpan={2}>
+                      <StatusPill phase="failed" />
+                    </TableCell>
+                    <TableCell />
+                  </TableRow>
+                </TableBody>
+              );
+            }
+
+            if (!round.score) {
+              return (
+                <TableBody key={`processing-${round._id}`} className="border-y border-border/50">
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell className={ROUND_CELL}>{roundNo + 1}</TableCell>
+                    <TableCell colSpan={6} className="text-center">
+                      <StatusPill phase="processing" />
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              );
+            }
+
+            if (round.score.length === 0) {
+              return (
+                <TableBody key={`empty-${round._id}`} className="border-y border-border/50">
+                  <TableRow className="text-center hover:bg-transparent">
+                    <TableCell className={ROUND_CELL}>{roundNo + 1}</TableCell>
+                    <TableCell colSpan={3} className="text-sm text-muted-foreground">
+                      No hits detected
+                    </TableCell>
+                    <TableCell className="tabular-nums">0</TableCell>
+                    <TableCell className="tabular-nums">0</TableCell>
+                    <TableCell className="tabular-nums">{accumulatedScore[roundNo]}</TableCell>
+                  </TableRow>
+                </TableBody>
+              );
+            }
+
             return (
-              <TableBody key={`failed-${round._id}`}>
-                <TableRow>
-                  <TableCell className="border-x text-center">
-                    {roundNo + 1}
-                  </TableCell>
-                  <TableCell className="border-x text-center" colSpan={3}>
-                    {round.target_error_message}
-                    {round.pose_error_message}
-                  </TableCell>
-
-                  <TableCell className="border-x text-center" colSpan={2}>
-                    Error!
-                  </TableCell>
-                </TableRow>
-              </TableBody>
-            );
-          }
-
-          if (!round.score) {
-            return (
-              <TableBody key={`processing-${round._id}`}>
-                <TableRow>
-                  <TableCell className="border-x text-center">
-                    {roundNo + 1}
-                  </TableCell>
-                  <TableCell colSpan={999} className="border-x text-center">
-                    <Loader>Processing...</Loader>
-                  </TableCell>
-                </TableRow>
-              </TableBody>
-            );
-          }
-
-          if (round.score.length === 0) {
-            return (
-              <TableBody key={`empty-${round._id}`}>
-                <TableRow className="text-center">
-                  <TableCell className="border-x text-center">
-                    {roundNo + 1}
-                  </TableCell>
-                  <TableCell
-                    colSpan={3}
-                    className="text-muted-foreground italic"
-                  >
-                    No hit detected
-                  </TableCell>
-                  <TableCell className="border-x">0</TableCell>
-                  <TableCell>{accumulatedScore[roundNo]}</TableCell>
-                </TableRow>
-              </TableBody>
-            );
-          }
-
-          return (
-            <TableBody
-              className="hover:bg-muted/50 group/multirow"
-              key={`success-${round._id}`}
-            >
-              {round.score.map((hit, shotNo) => {
-                if (shotNo === 0) {
-                  return (
-                    <TableRow
-                      key={`shot-row-${round._id}-${hit.id}-origin`}
-                      className="text-center"
-                    >
-                      <TableCell
-                        rowSpan={round.score?.length}
-                        className="border-x text-center"
-                      >
+              <TableBody className="border-y border-border/50 hover:bg-accent/30" key={`success-${round._id}`}>
+                {round.score.map((hit, shotNo) => (
+                  <TableRow key={`shot-row-${round._id}-${hit.id}`} className="border-border/30 text-center hover:bg-transparent">
+                    {shotNo === 0 && (
+                      <TableCell rowSpan={round.score?.length} className={ROUND_CELL}>
                         {roundNo + 1}
                       </TableCell>
-                      <TableCell>{hit.id}</TableCell>
-                      <TableCell>
-                        {hit.hit_time
-                          ? format(hit.hit_time, "hh:mm:ss a")
-                          : "-"}
-                      </TableCell>
-                      <TableCell>{formatTTS(hit.tts)}</TableCell>
-                      <TableCell>{hit.score}</TableCell>
-                      <TableCell
-                        rowSpan={round.score?.length}
-                        className="border-x text-center"
-                      >
-                        {getTotalScore(round)}
-                      </TableCell>
-                      <TableCell rowSpan={round.score?.length}>
-                        {accumulatedScore[roundNo]}
-                      </TableCell>
-                    </TableRow>
-                  );
-                }
-                return (
-                  <TableRow
-                    key={`shot-row-${round._id}-${hit.id}-child`}
-                    className="text-center"
-                  >
-                    <TableCell>{hit.id}</TableCell>
-                    <TableCell>
-                      {hit.hit_time ? format(hit.hit_time, "hh:mm:ss a") : "-"}
+                    )}
+                    <TableCell className="py-2 tabular-nums text-muted-foreground">{hit.id}</TableCell>
+                    <TableCell className="whitespace-nowrap py-2 tabular-nums">{hit.hit_time ? format(hit.hit_time, "HH:mm:ss") : "–"}</TableCell>
+                    <TableCell className="whitespace-nowrap py-2 tabular-nums text-muted-foreground">{formatTTS(hit.tts)}</TableCell>
+                    <TableCell className="py-2">
+                      <ScoreBadge score={hit.score} />
                     </TableCell>
-                    <TableCell>{formatTTS(hit.tts)}</TableCell>
-                    <TableCell>{hit.score}</TableCell>
+                    {shotNo === 0 && (
+                      <>
+                        <TableCell rowSpan={round.score?.length} className="border-x border-border/50 text-center font-semibold tabular-nums">
+                          {getTotalScore(round)}
+                        </TableCell>
+                        <TableCell rowSpan={round.score?.length} className="text-center tabular-nums text-muted-foreground">
+                          {accumulatedScore[roundNo]}
+                        </TableCell>
+                      </>
+                    )}
                   </TableRow>
-                );
-              })}
-            </TableBody>
-          );
-        })}
-        <TableFooter>
-          <TableRow>
-            <TableCell colSpan={6}>Total Score</TableCell>
-            <TableCell>{sessionData.total_score}</TableCell>
-          </TableRow>
-        </TableFooter>
-      </Table>
+                ))}
+              </TableBody>
+            );
+          })}
+          <TableFooter className="border-t border-border/60 bg-muted/40">
+            <TableRow className="hover:bg-transparent">
+              <TableCell colSpan={6} className="font-medium">
+                Session total
+              </TableCell>
+              <TableCell className="text-center text-base font-semibold tabular-nums">{sessionData.total_score}</TableCell>
+            </TableRow>
+          </TableFooter>
+        </Table>
+      </div>
 
-      <div className="mt-2 md:mt-4 grid grid-cols-1 md:grid-cols-3 gap-y-2 md:gap-4">
-        <div className="col-span-2">
-          <GeneralShotDataChart round_result={round_result} />
-        </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <GeneralShotDataChart round_result={round_result} className="lg:col-span-2" />
         <ChartPie
           round_result={round_result}
-          title="Total Shot Score"
-          description="All your shots"
+          title="Points per round"
+          description="How each round contributed"
           nameKey="round"
           dataKey="score"
           totalLable="Points"

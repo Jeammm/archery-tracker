@@ -1,74 +1,44 @@
 import { BodyFeatures } from "@/types/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHeader,
-  TableRow,
-} from "../ui/table";
+import { cn } from "@/lib/utils";
 
 interface SkeletonFeatureProps {
   features?: BodyFeatures;
+  className?: string;
 }
 
-const formatAngle = (angle: number | undefined) => {
-  if (angle) {
-    return `${angle.toFixed(2)}°`;
-  } else {
-    return "-";
-  }
-};
+const formatAngle = (angle: number | undefined) => (angle ? `${angle.toFixed(1)}°` : "–");
 
-export const SkeletonFeature = (props: SkeletonFeatureProps) => {
-  const { features } = props;
+/** Joint angles at release. Rows with one value span both columns. */
+export const SkeletonFeature = ({ features, className }: SkeletonFeatureProps) => {
+  const rows: { joint: string; left?: number; right?: number; single?: boolean }[] = [
+    { joint: "Spine", left: features?.spine_angle, single: true },
+    { joint: "Shoulder", left: features?.bow_shoulder_angle, right: features?.drawing_shoulder_angle },
+    { joint: "Elbow", left: features?.bow_arm_elbow_angle, right: features?.drawing_arm_elbow_angle },
+    { joint: "Wrist", left: features?.bow_wrist_angle, right: features?.drawing_wrist_angle },
+    { joint: "Hip", left: features?.hip_angle, single: true },
+    { joint: "Knee", left: features?.left_knee_angle, right: features?.right_knee_angle },
+  ];
 
   return (
-    <Table className="border [&>*>*>td]:border leading-tight">
-      <TableHeader className="text-center hover:bg-muted/50 group/multirow font-bold">
-        <TableRow>
-          <TableCell rowSpan={2}>Joint</TableCell>
-          <TableCell colSpan={2}>Angle</TableCell>
-        </TableRow>
-        <TableRow>
-          <TableCell>Left</TableCell>
-          <TableCell>Right</TableCell>
-        </TableRow>
-      </TableHeader>
-
-      <TableBody className="text-center">
-        <TableRow>
-          <TableCell className="font-semibold">Spine</TableCell>
-          <TableCell colSpan={2}>
-            {formatAngle(features?.spine_angle)}
-          </TableCell>
-        </TableRow>
-        <TableRow>
-          <TableCell className="font-semibold">Shoulder</TableCell>
-          <TableCell>{formatAngle(features?.bow_shoulder_angle)}</TableCell>
-          <TableCell>{formatAngle(features?.drawing_shoulder_angle)}</TableCell>
-        </TableRow>
-        <TableRow>
-          <TableCell className="font-semibold">Elbow</TableCell>
-          <TableCell>{formatAngle(features?.bow_arm_elbow_angle)}</TableCell>
-          <TableCell>
-            {formatAngle(features?.drawing_arm_elbow_angle)}
-          </TableCell>
-        </TableRow>
-        <TableRow>
-          <TableCell className="font-semibold">Wrist</TableCell>
-          <TableCell>{formatAngle(features?.bow_wrist_angle)}</TableCell>
-          <TableCell>{formatAngle(features?.drawing_wrist_angle)}</TableCell>
-        </TableRow>
-        <TableRow>
-          <TableCell className="font-semibold">Hip</TableCell>
-          <TableCell colSpan={2}>{formatAngle(features?.hip_angle)}</TableCell>
-        </TableRow>
-        <TableRow>
-          <TableCell className="font-semibold">Leg</TableCell>
-          <TableCell>{formatAngle(features?.left_knee_angle)}</TableCell>
-          <TableCell>{formatAngle(features?.right_knee_angle)}</TableCell>
-        </TableRow>
-      </TableBody>
-    </Table>
+    <div className={cn("overflow-hidden rounded-xl border border-border/70 text-sm", className)}>
+      <div className="grid grid-cols-[1fr_1fr_1fr] bg-muted/50 px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+        <span>Joint</span>
+        <span className="text-center">Left</span>
+        <span className="text-center">Right</span>
+      </div>
+      {rows.map(({ joint, left, right, single }) => (
+        <div key={joint} className="grid grid-cols-[1fr_1fr_1fr] items-center border-t border-border/50 px-3 py-1.5">
+          <span className="font-medium">{joint}</span>
+          {single ? (
+            <span className="col-span-2 text-center tabular-nums">{formatAngle(left)}</span>
+          ) : (
+            <>
+              <span className="text-center tabular-nums">{formatAngle(left)}</span>
+              <span className="text-center tabular-nums">{formatAngle(right)}</span>
+            </>
+          )}
+        </div>
+      ))}
+    </div>
   );
 };

@@ -1,144 +1,84 @@
-import React, {
-  createContext,
-  useState,
-  useContext,
-  useEffect,
-  ReactNode,
-} from "react";
-import { User, AuthContextType, Credentials, RegisterData } from "@/types/auth";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
+import React, { createContext, useCallback, useContext, useState, ReactNode } from "react";
+import { User, AuthContextType } from "@/types/auth";
+import { api, apiErrorMessage, USER_STORAGE_KEY } from "@/services/api";
+import { googleSignOut } from "@/services/googleIdentity";
 import { toast } from "@/hooks/use-toast";
-import { isNil } from "lodash";
 
 const AuthContext = createContext<AuthContextType | null>(null);
+const TUTORIAL_KEY = "doNotShowTutorialModal";
 
-export const AuthProvider: React.FC<{ children: ReactNode }> = ({
-  children,
-}) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [doNotShowTutorialModal, setDoNotShowTutorialModal] =
-    useState<boolean>(false);
+const readStoredUser = (): User | null => {
+  try {
+    const stored = localStorage.getItem(USER_STORAGE_KEY);
+    return stored ? (JSON.parse(stored) as User) : null;
+  } catch {
+    return null;
+  }
+};
 
-  useEffect(() => {
-    const storedUser = localStorage.getItem("user");
-    if (storedUser) {
-      setUser(JSON.parse(storedUser));
-    }
-    const storedDoNotShowTutorialModal = localStorage.getItem(
-      "doNotShowTutorialModal"
-    );
-    if (storedDoNotShowTutorialModal) {
-      const { doNotShow } = JSON.parse(storedDoNotShowTutorialModal);
-      if (isNil(doNotShow)) {
-        return;
-      }
-      setDoNotShowTutorialModal(doNotShow);
-    }
+const readTutorialFlag = () => {
+  try {
+    return Boolean(JSON.parse(localStorage.getItem(TUTORIAL_KEY) || "{}").doNotShow);
+  } catch {
+    return false;
+  }
+};
+
+export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  // Read synchronously so protected routes don't bounce to /login on reload.
+  const [user, setUserState] = useState<User | null>(readStoredUser);
+  const [doNotShowTutorialModal, setDoNotShowTutorialModal] = useState<boolean>(readTutorialFlag);
+
+  const setUser = useCallback((next: User | null) => {
+    setUserState(next);
+    if (next) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(next));
+    else localStorage.removeItem(USER_STORAGE_KEY);
   }, []);
 
-  const onClickDoNotShowTutorialModal = async (doNotShow: boolean) => {
+  const onClickDoNotShowTutorialModal = (doNotShow: boolean) => {
     setDoNotShowTutorialModal(doNotShow);
-    localStorage.setItem(
-      "doNotShowTutorialModal",
-      JSON.stringify({ doNotShow })
-    );
+    localStorage.setItem(TUTORIAL_KEY, JSON.stringify({ doNotShow }));
   };
 
-  const login = async (credentials: Credentials): Promise<boolean> => {
+  const loginWithGoogle = async (credential: string) => {
     try {
-      const response = await fetch(`${BASE_BACKEND_URL}/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(credentials),
-      });
-
-      if (response.ok) {
-        const userData: User = await response.json();
-        setUser(userData);
-        localStorage.setItem("user", JSON.stringify(userData));
-        toast({
-          title: `Welcome ${userData.name}!`,
-          description: "Glad to have you here. Ready to dive in?",
-          variant: "success",
-        });
-        return true;
-      }
-      return false;
+      const { data } = await api.post<User>("/auth/google", { credential });
+      setUser(data);
+      toast({ title: `Welcome, ${data.name.split(" ")[0]}!`, description: "Ready for some arrows?", variant: "success" });
+      return true;
     } catch (error) {
-      toast({
-        title: "Sign in Failed",
-        description: `Error: ${error}`,
-        variant: "destructive",
-      });
-      console.error("Login error:", error);
+      toast({ title: "Sign-in failed", description: apiErrorMessage(error), variant: "destructive" });
       return false;
     }
   };
+
+  const refreshUser = useCallback(async () => {
+    try {
+      const { data } = await api.post<User>("/auth/refresh");
+      setUser(data);
+    } catch {
+      /* 401 is handled by the api interceptor */
+    }
+  }, [setUser]);
 
   const logout = () => {
+    googleSignOut();
     setUser(null);
-    localStorage.removeItem("user");
-    localStorage.removeItem("doNotShowTutorialModal");
-  };
-
-  const signup = async (registerData: RegisterData): Promise<boolean> => {
-    try {
-      const response = await fetch(`${BASE_BACKEND_URL}/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(registerData),
-      });
-
-      if (response.ok) {
-        return true;
-      }
-      return false;
-    } catch (error) {
-      console.error("Sign up error:", error);
-      return false;
-    }
-  };
-
-  const refreshUserToken = async (oldToken: string) => {
-    try {
-      const response = await fetch(`${BASE_BACKEND_URL}/refresh`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: oldToken }),
-      });
-
-      if (response.ok) {
-        const userData: User = await response.json();
-        setUser(userData);
-        localStorage.setItem("user", JSON.stringify(userData));
-      }
-    } catch (error) {
-      console.error(error);
-    }
+    localStorage.removeItem(TUTORIAL_KEY);
   };
 
   return (
     <AuthContext.Provider
-      value={{
-        user,
-        login,
-        logout,
-        setUser,
-        signup,
-        doNotShowTutorialModal,
-        onClickDoNotShowTutorialModal,
-        refreshUserToken,
-      }}
+      value={{ user, setUser, loginWithGoogle, logout, refreshUser, doNotShowTutorialModal, onClickDoNotShowTutorialModal }}
     >
       {children}
     </AuthContext.Provider>
   );
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = (): AuthContextType => {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
+  if (!context) throw new Error("useAuth must be used within an AuthProvider");
   return context;
 };

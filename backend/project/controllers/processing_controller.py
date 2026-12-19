@@ -1,503 +1,404 @@
-from datetime import timedelta
-import os
-from celery import shared_task
-from flask import jsonify, request
-from project.core.pose_estimation.PoseEstimator import PoseEstimator
-from project.constants.constants import ROUND_COLLECTION, SESSION_COLLECTION, VIDEO_COLLECTION, MODEL_COLLECTION
-from project.controllers.video_uploader import check_and_trim_video, format_video_before_upload, get_short_playback_url, get_upload_token, upload_video, delete_video
-from project.core.pose_estimation.Driver import process_pose_video_data
-from project.core.target_scoring.Driver import process_target_video_data
-import cv2
+"""Round video processing.
+
+Flow:
+1. When recording starts, the socket server creates the round and hands both
+   devices a presigned PUT URL (see session_socket_controller).
+2. Each device uploads its recording straight to RustFS, then reports it
+   (pose: REST, target: socket). `mark_uploaded` records that.
+3. Once both are in, `start_processing` runs a chord:
+   [process_target, process_pose] -> capture_pose_on_shot_detected
+   The workers download the raw videos from storage, analyze them, upload a
+   browser-playable H.264 copy and per-shot frames, and write keys to MongoDB.
+"""
 import io
-import cloudinary.uploader
+import logging
+import os
+from datetime import datetime, timedelta, timezone
+
+import cv2
 from bson.objectid import ObjectId
+from celery import chord, shared_task
+from flask import current_app, jsonify, request
+from pymongo import ReturnDocument
+
+from project import storage
+from project.constants.constants import MODEL_COLLECTION, ROUND_COLLECTION, SESSION_COLLECTION
+from project.core.pose_estimation.Driver import process_pose_video_data
+from project.core.pose_estimation.PoseEstimator import PoseEstimator
+from project.core.target_scoring.Driver import process_target_video_data
+from project.utils.video import ensure_dir, remove_dir, transcode_for_web, trim_to_common_start
+
 from ..db import db
+
+log = logging.getLogger(__name__)
 
 round_collection = db[ROUND_COLLECTION]
 session_collection = db[SESSION_COLLECTION]
-video_collection = db[VIDEO_COLLECTION]
 model_collection = db[MODEL_COLLECTION]
 
-class MissingTargetModelError(Exception):
+FPS = 30
+VIDEO_KINDS = ("target", "pose")
+
+
+class ProcessingError(Exception):
     pass
 
-class ModelNotExistError(Exception):
-    pass
+
+# ---------------------------------------------------------------- helpers
+
+def _workdir(round_id):
+    return ensure_dir(os.path.join(current_app.config["WORK_DIR"], str(round_id)))
+
+
+def _local_processed(round_id, kind):
+    return os.path.join(_workdir(round_id), f"{kind}_processed.mp4")
+
+
+def _ensure_local_processed(round_id, kind):
+    """Workers share no disk; fetch the processed video if this worker lacks it."""
+    path = _local_processed(round_id, kind)
+    if not os.path.exists(path):
+        storage.download_file(storage.round_key(round_id, f"{kind}_processed.mp4"), path)
+    return path
+
+
+def get_owned_round(user_id, round_id):
+    """Return the round if it belongs to one of the user's sessions, else None."""
+    try:
+        rnd = round_collection.find_one({"_id": ObjectId(round_id)})
+    except Exception:
+        return None
+    if not rnd:
+        return None
+    owner = session_collection.find_one(
+        {"_id": rnd["session_id"], "user_id": ObjectId(user_id)}, {"_id": 1}
+    )
+    return rnd if owner else None
+
+
+def _set_round(round_id, fields):
+    round_collection.update_one({"_id": ObjectId(round_id)}, {"$set": fields})
+
+
+# ---------------------------------------------------------------- uploads
+
+def upload_urls_for_round(round_id):
+    return {
+        "target_upload_url": storage.presign_put(storage.round_key(round_id, storage.RAW_TARGET)),
+        "pose_upload_url": storage.presign_put(storage.round_key(round_id, storage.RAW_POSE)),
+    }
+
+
+def mark_uploaded(round_id, kind, recording_start_timestamp):
+    """Record that a device finished uploading; start processing once both did."""
+    if kind not in VIDEO_KINDS:
+        raise ProcessingError("Unknown video kind")
+    raw_key = storage.round_key(round_id, storage.RAW_TARGET if kind == "target" else storage.RAW_POSE)
+    if not storage.exists(raw_key):
+        raise ProcessingError(f"{kind} video was not found in storage")
+
+    try:
+        ts = int(float(recording_start_timestamp or 0))
+    except (TypeError, ValueError):
+        ts = 0
+
+    rnd = round_collection.find_one_and_update(
+        {"_id": ObjectId(round_id)},
+        {"$set": {
+            f"{kind}_uploaded": True,
+            f"{kind}_recording_ts": ts,
+            f"{kind}_raw_key": raw_key,
+            f"{kind}_status": "UPLOADED",
+        }},
+        return_document=ReturnDocument.AFTER,
+    )
+    if not rnd:
+        raise ProcessingError("Round not found")
+
+    if rnd.get("target_uploaded") and rnd.get("pose_uploaded"):
+        claimed = round_collection.find_one_and_update(
+            {"_id": rnd["_id"], "processing_requested": {"$ne": True}},
+            {"$set": {"processing_requested": True}},
+        )
+        if claimed:
+            start_processing(round_id)
+    return rnd
+
+
+def start_processing(round_id):
+    rnd = round_collection.find_one({"_id": ObjectId(round_id)})
+    if not rnd:
+        raise ProcessingError("Round not found")
+    if not (rnd.get("target_uploaded") and rnd.get("pose_uploaded")):
+        raise ProcessingError("Both videos must be uploaded before processing")
+
+    timestamps = {"target": rnd.get("target_recording_ts", 0), "pose": rnd.get("pose_recording_ts", 0)}
+
+    # Persist the "queued" state before the tasks exist, so a fast worker's
+    # PROCESSING update cannot be overwritten by this write.
+    fields = {
+        "target_status": "PENDING",
+        "pose_status": "PENDING",
+        "capture_status": "PENDING",
+        "processing_requested": True,
+    }
+    if not rnd.get("start_process_at"):
+        fields["start_process_at"] = datetime.now(timezone.utc)
+    round_collection.update_one(
+        {"_id": rnd["_id"]},
+        {"$set": fields, "$unset": {
+            "target_error_message": "", "pose_error_message": "", "capture_error_message": "",
+        }},
+    )
+
+    result = chord(
+        [process_target.s(round_id, timestamps), process_pose.s(round_id, timestamps)]
+    )(capture_pose_on_shot_detected.s(round_id))
+    _set_round(round_id, {
+        "target_task_id": result.parent[0].id,
+        "pose_task_id": result.parent[1].id,
+        "capture_task_id": result.id,
+    })
+    return result
+
+
+# ---------------------------------------------------------------- tasks
+
+def _process_video(round_id, kind, timestamps, analyze):
+    workdir = _workdir(round_id)
+    raw_key = storage.round_key(round_id, storage.RAW_TARGET if kind == "target" else storage.RAW_POSE)
+    raw_path = os.path.join(workdir, f"{kind}_raw.webm")
+    trimmed_path = os.path.join(workdir, f"{kind}_trimmed.mp4")
+    analyzed_path = os.path.join(workdir, f"{kind}_analyzed.mp4")
+    processed_path = _local_processed(round_id, kind)
+
+    _set_round(round_id, {f"{kind}_status": "PROCESSING"})
+    try:
+        storage.download_file(raw_key, raw_path)
+        trim_to_common_start(kind, timestamps, raw_path, trimmed_path)
+        result = analyze(trimmed_path, analyzed_path)
+
+        _set_round(round_id, {f"{kind}_status": "UPLOADING"})
+        transcode_for_web(analyzed_path, processed_path)
+        processed_key = storage.round_key(round_id, f"{kind}_processed.mp4")
+        storage.upload_file(processed_path, processed_key, "video/mp4")
+
+        for path in (raw_path, trimmed_path, analyzed_path):
+            if os.path.exists(path):
+                os.remove(path)
+
+        fields = {f"{kind}_status": "SUCCESS", f"{kind}_video_key": processed_key}
+        if kind == "target":
+            fields["score"] = result
+        _set_round(round_id, fields)
+        return result
+    except Exception as e:
+        log.exception("%s processing failed for round %s", kind, round_id)
+        _set_round(round_id, {f"{kind}_status": "FAILURE", f"{kind}_error_message": str(e)})
+        raise
+
 
 @shared_task(bind=True)
-def process_target(self, round_id, video_timestamps):
-    task_id = self.request.id
-    
-    input_filename = f"target_video_raw_{round_id}"
-    input_filepath = f"/app/project/core/res/output/{input_filename}.webm"
-    trimmed_filename = f"target_video_trimmed_{round_id}"
-    trimmed_filepath = f"/app/project/core/res/output/{trimmed_filename}.webm"
-    output_filename = f"target_video_processed_{round_id}"
-    output_filepath = f"/app/project/core/res/output/{output_filename}.mp4"
-    compressed_trimmed_filepath = f"/app/project/core/res/output/compressed_{trimmed_filename}.mp4"
-    compressed_output_filepath = f"/app/project/core/res/output/compressed_{output_filename}.mp4"
-    
-    round_collection.update_one(
-        {"target_task_id": task_id},
-        {"$set": {"target_status": "PROCESSING"}}
-    )
-    
-    try:
-        existing_round = round_collection.find_one({"_id": ObjectId(round_id)})
-        existing_session = session_collection.find_one({"_id": ObjectId(existing_round['session_id'])})
-        
-        if 'model' not in existing_session:
-            raise MissingTargetModelError('Model is required in the request body')
-        
-        model = existing_session['model']
-        existing_model = model_collection.find_one({"model": model})
-        
-        if not existing_model:
-            raise ModelNotExistError('This model is not exist in the data base')
-        
-        # Trim the video based on the timestamps
-        check_and_trim_video("target", video_timestamps, input_filepath, trimmed_filepath)
-        
-        # Process the trimmed video data
-        scoring_detail = process_target_video_data(trimmed_filepath, output_filepath, existing_model)
-        
-        # Update the round status before token request
-        round_collection.update_one(
-            {"target_task_id": task_id},
-            {"$set": {"target_status": "GETTING_TOKEN", "score": scoring_detail}}
-        )
-        
-        # Compress the videos
-        format_video_before_upload(trimmed_filepath, compressed_trimmed_filepath)
-        format_video_before_upload(output_filepath, compressed_output_filepath)
-        
-        # Request tokens for uploading
-        tokens_for_raw_video = get_upload_token(input_filename)
-        tokens_for_processed_video = get_upload_token(output_filename)
+def process_target(self, round_id, timestamps):
+    rnd = round_collection.find_one({"_id": ObjectId(round_id)})
+    session = session_collection.find_one({"_id": rnd["session_id"]}) if rnd else None
+    model = model_collection.find_one({"model": (session or {}).get("model")})
 
-        # Update the round with video URLs and status before uploading
-        round_collection.update_one(
-            {"target_task_id": task_id},
-            {"$set": {
-                "target_status": "UPLOADING",
-                "target_video": get_short_playback_url(tokens_for_processed_video),
-                "target_video_raw": get_short_playback_url(tokens_for_raw_video)
-            }}
-        )
-        
-        # Upload the compressed videos
-        upload_video(compressed_trimmed_filepath, tokens_for_raw_video[0])
-        upload_video(compressed_output_filepath, tokens_for_processed_video[0])
-        
-        # Final status update
-        round_collection.update_one(
-            {"target_task_id": task_id},
-            {"$set": {"target_status": "SUCCESS"}}
-        )
-        
-        return scoring_detail, input_filepath, output_filepath, trimmed_filepath, compressed_trimmed_filepath, compressed_output_filepath
-        
-    except Exception as e:
-        # If there is an error, update the status to failure
-        round_collection.update_one(
-            {"target_task_id": task_id},
-            {"$set": {"target_status": "FAILURE", "target_error_message": str(e)}}
-        )
+    def analyze(input_path, output_path):
+        if not model:
+            raise ProcessingError("The target model of this session does not exist")
+        return process_target_video_data(input_path, output_path, model)
+
+    return _process_video(round_id, "target", timestamps, analyze)
+
 
 @shared_task(bind=True)
-def process_pose(self, round_id, video_timestamps):
-    task_id = self.request.id
-    
-    input_filename = f"pose_video_raw_{round_id}"
-    input_filepath = f"/app/project/core/res/output/{input_filename}.webm"
-    trimmed_filename = f"pose_video_trimmed_{round_id}"
-    trimmed_filepath = f"/app/project/core/res/output/{trimmed_filename}.webm"
-    output_filename = f"pose_video_processed_{round_id}"
-    output_filepath = f"/app/project/core/res/output/{output_filename}.mp4"
-    compressed_trimmed_filepath = f"/app/project/core/res/output/compressed_{trimmed_filename}.mp4"
-    compressed_output_filepath = f"/app/project/core/res/output/compressed_{output_filename}.mp4"
-    
-    round_collection.update_one(
-        {"pose_task_id": task_id},
-        {"$set": {"pose_status": "PROCESSING"}}
-    )
-    
-    try:
-        # Trim the video based on the timestamps
-        check_and_trim_video("pose", video_timestamps, input_filepath, trimmed_filepath)
-        
-        # Process the pose video data
-        aiming_frames = process_pose_video_data(trimmed_filepath, output_filepath)
-        
-        # Update the round status before token request
-        round_collection.update_one(
-            {"pose_task_id": task_id},
-            {"$set": {"pose_status": "GETTING_TOKEN"}}
-        )
-                
-        # Compress the videos
-        format_video_before_upload(trimmed_filepath, compressed_trimmed_filepath)
-        format_video_before_upload(output_filepath, compressed_output_filepath)
-        
-        # Request tokens for uploading
-        tokens_for_raw_video = get_upload_token(input_filename)
-        tokens_for_processed_video = get_upload_token(output_filename)
+def process_pose(self, round_id, timestamps):
+    return _process_video(round_id, "pose", timestamps, process_pose_video_data)
 
-        # Update the round with video URLs and status before uploading
-        round_collection.update_one(
-            {"pose_task_id": task_id},
-            {"$set": {
-                "pose_status": "UPLOADING",
-                "pose_video": get_short_playback_url(tokens_for_processed_video),
-                "pose_video_raw": get_short_playback_url(tokens_for_raw_video)
-            }}
-        )
-        
-        # Upload the compressed videos
-        upload_video(compressed_trimmed_filepath, tokens_for_raw_video[0])
-        upload_video(compressed_output_filepath, tokens_for_processed_video[0])
-        
-        # Final status update
-        round_collection.update_one(
-            {"pose_task_id": task_id},
-            {"$set": {"pose_status": "SUCCESS"}}
-        )
-        
-        return input_filepath, output_filepath, trimmed_filepath, aiming_frames, compressed_trimmed_filepath, compressed_output_filepath
-        
-    except Exception as e:
-        # If there is an error, update the status to failure
-        round_collection.update_one(
-            {"pose_task_id": task_id},
-            {"$set": {"pose_status": "FAILURE", "pose_error_message": str(e)}}
-        )
 
-@shared_task(bind=True, max_retries=3, default_retry_delay=30)
+@shared_task(bind=True)
 def capture_pose_on_shot_detected(self, results, round_id):
-    scoring_detail = results[0][0]
-    raw_target_video_path = results[0][1]
-    target_video_path = results[0][2]
-    trimmed_target_video_path = results[0][3]
-    compressed_trimmed_target_video_path = results[0][4]
-    compressed_output_target_video_path = results[0][5]
-    
-    raw_pose_video_path = results[1][0]
-    pose_video_path = results[1][1]
-    trimmed_pose_video_path = results[1][2]
-    aiming_frames = results[1][3]
-    compressed_trimmed_pose_video_path = results[1][4]
-    compressed_output_pose_video_path = results[1][5]
-    
+    scoring_detail, aiming_frames = results[0] or [], results[1] or []
+    _set_round(round_id, {"capture_status": "PROCESSING"})
     try:
-        # Upload hit frames
-        scoring_detail_with_images = upload_frames(scoring_detail, target_video_path, pose_video_path)
-        
-        for shot in scoring_detail_with_images:
-            start_aiming_frame = find_aiming_frame_from_shot(aiming_frames, shot['frame'])
-            fts = shot['frame'] - start_aiming_frame
-            if fts > 0:
-                shot['tts'] = fts * 0.033
-            else:
-                shot['tts'] = 0
-        
-        round_collection.update_one(
-                {"_id": ObjectId(round_id)},
-                {"$set": {
-                    "score": scoring_detail_with_images,
-                    "capture_status": "SUCCESS",
-                    }}
-            )
-        
-        delete_video(target_video_path)
-        delete_video(pose_video_path)
-        delete_video(raw_pose_video_path)
-        delete_video(raw_target_video_path)
-        delete_video(trimmed_target_video_path)
-        delete_video(trimmed_pose_video_path)
-        delete_video(compressed_trimmed_target_video_path)
-        delete_video(compressed_output_target_video_path)
-        delete_video(compressed_trimmed_pose_video_path)
-        delete_video(compressed_output_pose_video_path)
-        
-    except Exception as e:
-        round_collection.update_one(
-            {"_id": ObjectId(round_id)},
-            {"$set": {
-                "capture_status": "FAILURE",
-                "capture_error_message": str(e),
-                "score": scoring_detail,
-                }}
-        )
-        raise e
+        target_path = _ensure_local_processed(round_id, "target")
+        pose_path = _ensure_local_processed(round_id, "pose")
 
-def upload_frames(scoring_detail, target_video_path, pose_video_path):
-    scoring_detail_with_images = []
-    
-    for hit in scoring_detail:
-        frame = hit['frame']
-        frame_pair_result = capture_frame_pair(frame, target_video_path, pose_video_path)
-        
-        hit_with_image = {
-            **hit,
-            **frame_pair_result,
-            }
-        scoring_detail_with_images.append(hit_with_image)
-    return scoring_detail_with_images
+        shots = []
+        for hit in scoring_detail:
+            shot = {**hit, **capture_frame_pair(round_id, hit["frame"], target_path, pose_path)}
+            start_aiming_frame = find_aiming_frame_from_shot(aiming_frames, shot["frame"])
+            frames_to_shoot = shot["frame"] - start_aiming_frame
+            shot["tts"] = frames_to_shoot / FPS if frames_to_shoot > 0 else 0
+            shots.append(shot)
+
+        _set_round(round_id, {"score": shots, "capture_status": "SUCCESS"})
+    except Exception as e:
+        log.exception("Shot capture failed for round %s", round_id)
+        _set_round(round_id, {"capture_status": "FAILURE", "capture_error_message": str(e)})
+        raise
+    finally:
+        remove_dir(_workdir(round_id))
 
 
 @shared_task()
-def capture_frame_task(round_id, shot_id, frame, target_video_path, pose_video_path):
-    frame_data = capture_frame_pair(frame, target_video_path, pose_video_path)
-    # Update the database with the processed frame data
-    round_collection.update_one(
-        {"_id": ObjectId(round_id), "score.id": shot_id},
-        {"$set": {
-            "score.$.target_image_url": frame_data['target_image_url'],
-            "score.$.pose_image_url": frame_data['pose_image_url'],
-            "score.$.skeleton_data": frame_data['skeleton_data'],
-            "score.$.features": frame_data['features'],
-            "score.$.phase": frame_data['phase']
-        }}
-    )
+def capture_frame_task(round_id, shot_id, frame):
+    try:
+        data = capture_frame_pair(
+            round_id,
+            frame,
+            _ensure_local_processed(round_id, "target"),
+            _ensure_local_processed(round_id, "pose"),
+        )
+        round_collection.update_one(
+            {"_id": ObjectId(round_id), "score.id": int(shot_id)},
+            {"$set": {f"score.$.{k}": v for k, v in data.items()}},
+        )
+    finally:
+        remove_dir(_workdir(round_id))
 
-def capture_frame_pair(frame, target_video_path, pose_video_path):
-    # Pick the highest quality streams
-    target_video_url = target_video_path
-    pose_video_url = pose_video_path
-    # target_video_url = get_highest_quality_stream(target_video_path)
-    # pose_video_url = get_highest_quality_stream(pose_video_path)
-    
-    target_cap = cv2.VideoCapture(target_video_url)
-    pose_cap = cv2.VideoCapture(pose_video_url)
 
-    target_cap.set(cv2.CAP_PROP_POS_FRAMES, frame)
-    target_ret, target_frame = target_cap.read()
+def _read_frame(path, frame):
+    cap = cv2.VideoCapture(path)
+    try:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, frame)
+        return cap.read()
+    finally:
+        cap.release()
 
-    pose_cap.set(cv2.CAP_PROP_POS_FRAMES, frame)
-    pose_ret, pose_frame = pose_cap.read()
-    
-    # default value
-    target_upload_result = {'secure_url': ""}
-    pose_upload_result = {'secure_url': ""}
-    skeleton_data = {}
-    features = {}
-    phase = "No Pose Detected"
 
+def _upload_jpeg(frame, key):
+    _, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    storage.put_bytes(io.BytesIO(buffer).getvalue(), key, "image/jpeg")
+    return key
+
+
+def capture_frame_pair(round_id, frame, target_video_path, pose_video_path):
+    result = {
+        "target_image_key": None,
+        "pose_image_key": None,
+        "skeleton_data": {},
+        "features": {},
+        "phase": "No Pose Detected",
+    }
+
+    target_ret, target_frame = _read_frame(target_video_path, frame)
     if target_ret:
-        target_upload_result = read_frame_buffer_and_upload(target_frame)
+        result["target_image_key"] = _upload_jpeg(
+            target_frame, storage.round_key(round_id, f"shots/{frame}_target.jpg")
+        )
+
+    pose_ret, pose_frame = _read_frame(pose_video_path, frame)
     if pose_ret:
-        pose_upload_result = read_frame_buffer_and_upload(pose_frame)
-        pose_estimator = PoseEstimator()
-        skeleton_data, features, phase = pose_estimator.process_pose_frame(pose_frame)
-        skeleton_data = PoseEstimator().convert_keys_to_strings(skeleton_data)
-
-    return {
-        'target_image_url': target_upload_result['secure_url'],
-        'pose_image_url': pose_upload_result['secure_url'],
-        'skeleton_data': skeleton_data,
-        'features': features,
-        'phase': phase
-    }
-
-def read_frame_buffer_and_upload(frame):
-    _, target_buffer = cv2.imencode('.jpg', frame)
-    target_image_stream = io.BytesIO(target_buffer)
-    return cloudinary.uploader.upload(target_image_stream, resource_type='image')
-
-def save_recording_timestamp(round_id, video_type, timestamp):
-    try:
-        video_data = {
-            "round_id": ObjectId(round_id),
-            "type": video_type,
-            "recoring_timestamp": timestamp,
-        }
-        video_collection.insert_one(video_data)
-        
-    except Exception as e:
-        video_collection.insert_one(
-            {
-                "round_id": ObjectId(round_id),
-                "type": video_type,
-                "recoring_timestamp": 0,
-                "error": e
-            }
+        result["pose_image_key"] = _upload_jpeg(
+            pose_frame, storage.round_key(round_id, f"shots/{frame}_pose.jpg")
         )
-        
-def get_recording_timestamp(round_id):
-    try:
-        video_timestamps = list(video_collection.find({"round_id": ObjectId(round_id)}))
-        
-        print("*************")
-        print(video_timestamps)
-                
-        timestamps = {
-            'pose': 0,
-            'target': 0,
-        }
-        
-        for video in video_timestamps:
-            video_type = video['type']
-            timestamp = video['recoring_timestamp']
-            timestamps[video_type] = timestamp
-
-        return timestamps
-    except Exception:
-        return {'pose': 0, 'target': 0}
-    
-def add_manual_shot_by_id(round_id):
-    try:
-        data = request.json
-
-        existing_round = round_collection.find_one({'_id': ObjectId(round_id)})
-        round_score = existing_round.get('score')
-        target_video_path = existing_round['target_video'][0]['playbackUrls'][0]['hls'][0]['url']
-        pose_video_path = existing_round['pose_video'][0]['playbackUrls'][0]['hls'][0]['url']
-        round_start_time = existing_round['created_at']
-
-        if existing_round and round_score:
-            return insert_new_shot_to_existed_round(data, round_score, round_id, target_video_path, pose_video_path, round_start_time)
-        elif existing_round:
-            return insert_new_shot_to_existed_round(data, [], round_id, target_video_path, pose_video_path, round_start_time)
-        else:
-            return jsonify({'error': 'Round not found'}), 404
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-def insert_new_shot_to_existed_round(data, round_score, round_id, target_video_path, pose_video_path, round_start_time):
-    new_frame = int(data['frame'])
-    insert_index = next((i for i, d in enumerate(round_score) if d['frame'] > new_frame), len(round_score))
-
-    new_score = data['score']
-    new_point_x = data['pointX']
-    new_point_y = data['pointY']
-    new_hit_time = round_start_time + timedelta(seconds=new_frame * (1/30))
-    
-    # Insert the new frame into the round score
-    new_shot = {
-        'id': insert_index + 1,
-        'frame': new_frame,
-        'point': [new_point_x, new_point_y],
-        'score': new_score,
-        'hit_time': new_hit_time,
-        # Placeholder values for async processing
-        'target_image_url': None,
-        'pose_image_url': None,
-        'skeleton_data': {},
-        'features': {},
-        'phase': "Processing"
-    }
-    round_score.insert(insert_index, new_shot)
-
-    # Update the `id`s for all dictionaries after the inserted one
-    for i in range(insert_index + 1, len(round_score)):
-        round_score[i]['id'] = i + 1
-
-    # Update the database immediately with the placeholder
-    round_collection.update_one(
-        {"_id": ObjectId(round_id)},
-        {"$set": {"score": round_score}}
-    )
-
-    # Offload the frame capture to a background task
-    capture_frame_task.delay(round_id, insert_index + 1, new_frame, target_video_path, pose_video_path)
-
-    return jsonify(round_score)
-
-def edit_manual_shot_by_id(round_id, hit_id):
-    try:
-        data = request.json
-
-        existing_round = round_collection.find_one({'_id': ObjectId(round_id)})
-        target_video_path = existing_round['target_video'][0]['playbackUrls'][0]['hls'][0]['url']
-        pose_video_path = existing_round['pose_video'][0]['playbackUrls'][0]['hls'][0]['url']
-        round_score = existing_round.get('score')
-
-        if existing_round and round_score and int(hit_id) in [hit['id'] for hit in round_score]:  
-            round_start_time = existing_round['created_at']
-            return edit_shot_to_existed_round(data, round_score, round_id, hit_id, round_start_time, target_video_path, pose_video_path)
-        else:
-            return jsonify({'error': 'Hit not found'}), 404
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-def remove_manual_shot_by_id(round_id, hit_id):
-    try:
-        # Validate the input data
-        if not round_id or not hit_id:
-            return jsonify({'error': 'Missing round_id or hit_id'}), 400
-
-        # Find the round document by round_id
-        round_doc = round_collection.find_one({'_id': ObjectId(round_id)})
-        if not round_doc:
-            return jsonify({'error': 'Round not found'}), 404
-
-        # Ensure the round has a 'scores' array
-        scores = round_doc.get('score', [])
-        if not scores:
-            return jsonify({'error': 'No scores found in the round'}), 404
-
-        # Find and remove the shot with the specified hit_id
-        updated_scores = [hit for hit in scores if hit.get('id') != int(hit_id)]
-        if len(updated_scores) == len(scores):
-            return jsonify({'error': 'Shot not found in the scores'}), 404
-
-        # Reindex the scores to maintain sequential order
-        for shot in updated_scores:
-            if shot['id'] > int(hit_id):
-                shot['id'] = shot['id'] - 1  # Update the position for each shot
-
-        # Update the round document with the modified scores array
-        result = round_collection.update_one(
-            {'_id': ObjectId(round_id)},
-            {'$set': {'score': updated_scores}}
+        estimator = PoseEstimator()
+        skeleton, features, phase = estimator.process_pose_frame(pose_frame)
+        result.update(
+            skeleton_data=estimator.convert_keys_to_strings(skeleton),
+            features=features,
+            phase=phase,
         )
+    return result
 
-        if result.modified_count == 0:
-            return jsonify({'error': 'Failed to update the round'}), 500
-
-        return jsonify({'message': 'Shot successfully removed and reindexed'}), 200
-
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-    
-def edit_shot_to_existed_round(new_shot_data, round_score, round_id, hit_id, round_start_time, target_video_path, pose_video_path):
-    new_frame = int(new_shot_data['frame'])
-    new_score = new_shot_data['score']
-    new_point_x = new_shot_data['pointX']
-    new_point_y = new_shot_data['pointY']
-    new_hit_time = round_start_time + timedelta(seconds=new_frame * (1 / 30))
-    
-    for shot in round_score:
-        if shot['id'] == int(hit_id):
-            if new_frame == shot['frame']:
-                shot['point'] = [new_point_x, new_point_y]
-                shot['score'] = new_score
-            else:
-                # Update the shot information immediately
-                shot['frame'] = new_frame
-                shot['point'] = [new_point_x, new_point_y]
-                shot['score'] = new_score
-                shot['hit_time'] = new_hit_time
-                
-                # Placeholder values for asynchronous processing
-                shot['target_image_url'] = None
-                shot['pose_image_url'] = None
-                shot['skeleton_data'] = {}
-                shot['features'] = {}
-                shot['phase'] = "Processing"
-
-                # Offload frame capture to a background task
-                capture_frame_task.delay(round_id, hit_id, new_frame, target_video_path, pose_video_path)
-                break
-
-    # Update the database immediately with the modified data
-    round_collection.update_one(
-        {"_id": ObjectId(round_id)},
-        {"$set": {"score": round_score}}
-    )
-
-    return jsonify(round_score)
 
 def find_aiming_frame_from_shot(aiming_frames, shot_frame):
     closest = [frame for frame in aiming_frames if frame < shot_frame]
     return max(closest) if closest else shot_frame
+
+
+# ---------------------------------------------------------------- REST handlers
+
+def report_pose_uploaded(user_id, round_id):
+    if not get_owned_round(user_id, round_id):
+        return jsonify({"error": "Round not found"}), 404
+    try:
+        mark_uploaded(round_id, "pose", (request.json or {}).get("recording_start_timestamp"))
+    except ProcessingError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"_id": round_id}), 202
+
+
+def retry_processing(user_id, round_id):
+    if not get_owned_round(user_id, round_id):
+        return jsonify({"error": "Round not found"}), 404
+    try:
+        start_processing(round_id)
+    except ProcessingError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"_id": round_id}), 202
+
+
+def _shot_payload(data, round_start_time):
+    frame = int(data["frame"])
+    return {
+        "frame": frame,
+        "point": [data["pointX"], data["pointY"]],
+        "score": data["score"],
+        "hit_time": round_start_time + timedelta(seconds=frame / FPS),
+    }
+
+
+_PENDING_CAPTURE = {
+    "target_image_key": None,
+    "pose_image_key": None,
+    "skeleton_data": {},
+    "features": {},
+    "phase": "Processing",
+}
+
+
+def add_manual_shot_by_id(user_id, round_id):
+    rnd = get_owned_round(user_id, round_id)
+    if not rnd:
+        return jsonify({"error": "Round not found"}), 404
+    data = request.json or {}
+    shots = sorted(rnd.get("score") or [], key=lambda s: s["frame"])
+    new_shot = {**_shot_payload(data, rnd["created_at"]), **_PENDING_CAPTURE, "tts": 0}
+
+    insert_index = next((i for i, s in enumerate(shots) if s["frame"] > new_shot["frame"]), len(shots))
+    shots.insert(insert_index, new_shot)
+    for i, shot in enumerate(shots):
+        shot["id"] = i + 1
+
+    _set_round(round_id, {"score": shots})
+    capture_frame_task.delay(round_id, insert_index + 1, new_shot["frame"])
+    return jsonify(shots)
+
+
+def edit_manual_shot_by_id(user_id, round_id, hit_id):
+    rnd = get_owned_round(user_id, round_id)
+    if not rnd:
+        return jsonify({"error": "Round not found"}), 404
+    data = request.json or {}
+    shots = rnd.get("score") or []
+    shot = next((s for s in shots if s["id"] == int(hit_id)), None)
+    if not shot:
+        return jsonify({"error": "Hit not found"}), 404
+
+    payload = _shot_payload(data, rnd["created_at"])
+    frame_changed = payload["frame"] != shot["frame"]
+    shot["point"], shot["score"] = payload["point"], payload["score"]
+    if frame_changed:
+        shot.update(frame=payload["frame"], hit_time=payload["hit_time"], **_PENDING_CAPTURE)
+
+    _set_round(round_id, {"score": shots})
+    if frame_changed:
+        capture_frame_task.delay(round_id, shot["id"], shot["frame"])
+    return jsonify(shots)
+
+
+def remove_manual_shot_by_id(user_id, round_id, hit_id):
+    rnd = get_owned_round(user_id, round_id)
+    if not rnd:
+        return jsonify({"error": "Round not found"}), 404
+    shots = rnd.get("score") or []
+    remaining = [s for s in shots if s.get("id") != int(hit_id)]
+    if len(remaining) == len(shots):
+        return jsonify({"error": "Shot not found"}), 404
+    for i, shot in enumerate(sorted(remaining, key=lambda s: s["id"])):
+        shot["id"] = i + 1
+    _set_round(round_id, {"score": remaining})
+    return jsonify({"message": "Shot removed"}), 200

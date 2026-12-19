@@ -1,27 +1,36 @@
+import { Camera, Smartphone } from "lucide-react";
+import { cn } from "@/lib/utils";
+
 interface ParticipantsListProps {
-  participantDevices: {
-    users: Record<string, string>;
-  };
+  participantDevices: { users: Record<string, string> };
+  className?: string;
 }
 
-export const ParticipantsList = (props: ParticipantsListProps) => {
-  const { participantDevices } = props;
+const ROLES = [
+  { role: "pose_camera", label: "Posture camera", icon: Camera },
+  { role: "target_camera", label: "Target camera", icon: Smartphone },
+];
 
+export const ParticipantsList = ({ participantDevices, className }: ParticipantsListProps) => {
+  const roles = Object.values(participantDevices.users);
   return (
-    <>
-      {Object.entries(participantDevices.users).map(([key, value]) => (
-        <div
-          className="flex text-sm text-muted-foreground items-center gap-1"
-          key={key}
-        >
-          <p>{value}:</p>
-          <div className="flex bg-secondary  px-1 gap-1 rounded-sm items-center">
-            <div className="w-1 h-1 rounded-full bg-green-500" />
-            <p className="text-secondary-foreground text-xs">online</p>
+    <div className={cn("flex flex-wrap gap-2", className)}>
+      {ROLES.map(({ role, label, icon: Icon }) => {
+        const online = roles.includes(role);
+        return (
+          <div
+            key={role}
+            className={cn(
+              "flex items-center gap-2 rounded-full border px-3 py-1 text-xs",
+              online ? "border-success/40 bg-success/10 text-foreground" : "border-border text-muted-foreground",
+            )}
+          >
+            <Icon size={14} />
+            {label}
+            <span className={cn("h-1.5 w-1.5 rounded-full", online ? "bg-success" : "bg-muted-foreground/50")} />
           </div>
-          <p>({key})</p>
-        </div>
-      ))}
-    </>
+        );
+      })}
+    </div>
   );
 };

@@ -18,13 +18,10 @@ import { TargetModelSelect } from "./pages/trainingSession/TargetModelSelect";
 import { SessionInitiate } from "./pages/trainingSession/SessionInitiate";
 import { JoinSession } from "./pages/trainingSession/JoinSession";
 import { Profile } from "./pages/profile/Profile";
-import { PasswordReset } from "./pages/auth/PasswordReset";
-import { PasswordForgot } from "./pages/auth/PasswordForgot";
-import { SignUp } from "./pages/auth/SignUp";
-import { VerifyEmail } from "./pages/auth/VerifyEmail";
 import { ModelCreate } from "./pages/models/ModelCreate";
 import { ModelDetail } from "./pages/models/ModelDetail";
 import { ModelEdit } from "./pages/models/ModelEdit";
+import { NotFound } from "./pages/NotFound";
 
 function RequireAuth() {
   return (
@@ -49,22 +46,11 @@ const router = createBrowserRouter(
           </>
         }
       />
-      <Route path="/forgot-password" element={<PasswordForgot />} />
-      <Route
-        path="/reset-forgot-password"
-        element={<PasswordReset isOldPasswordForgot />}
-      />
-      <Route path="/register" element={<SignUp />} />
-      <Route path="/verify-email" element={<VerifyEmail />} />
 
       <Route path="/join" element={<JoinSession />} />
       <Route
         element={<RequireAuth />}
-        errorElement={
-          <div>
-            <p>Error not found 404 Ja</p>
-          </div>
-        }
+        errorElement={<NotFound />}
       >
         <Route path="/dashboard" element={<Dashboard />} />
 
@@ -79,7 +65,6 @@ const router = createBrowserRouter(
         </Route>
 
         <Route path="/profile" element={<Profile />} />
-        <Route path="/password-reset" element={<PasswordReset />} />
 
         <Route path="/models">
           <Route path="create" element={<ModelCreate />} />
@@ -89,6 +74,7 @@ const router = createBrowserRouter(
           </Route>
         </Route>
       </Route>
+      <Route path="*" element={<NotFound />} />
     </>
   )
 );

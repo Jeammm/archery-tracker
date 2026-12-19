@@ -1,5 +1,4 @@
 import { BodyFeatures, Skeleton } from "./skeleton";
-import { MediaVideo } from "./video";
 
 export interface Session {
   created_at: string;
@@ -42,14 +41,12 @@ export interface Round {
   pose_status: string;
   pose_task_id?: string;
   capture_task_id?: string;
-  pose_video?: MediaVideo[];
-  pose_video_raw?: MediaVideo[];
+  pose_video_url?: string | null;
   score?: Hit[];
   target_status: string;
   capture_status: string;
   target_task_id?: string;
-  target_video?: MediaVideo[];
-  target_video_raw?: MediaVideo[];
+  target_video_url?: string | null;
   target_error_message?: string;
   pose_error_message?: string;
   capture_error_message?: string;
@@ -57,6 +54,10 @@ export interface Round {
   maximum_score?: number;
   accuracy?: number;
   round_tts?: number;
+  round_time?: number;
+  /** Only present on the live "recordingStarted" event. */
+  target_upload_url?: string;
+  pose_upload_url?: string;
 }
 
 export interface StatsValue {

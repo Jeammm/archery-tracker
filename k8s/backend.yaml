@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+spec:
+  selector:
+    app: backend
+  ports:
+    - port: 5000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  # Live-session state (Socket.IO rooms) is in memory: exactly one replica,
+  # and never two at once during a rollout.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: ghcr.io/jeammm/archery-backend:d73ed20
+          ports:
+            - containerPort: 5000
+          envFrom:
+            - configMapRef: { name: archery-config }
+            - secretRef: { name: archery-secrets }
+          readinessProbe:
+            httpGet: { path: /api/healthz, port: 5000 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/healthz, port: 5000 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              memory: 768Mi

@@ -1,23 +1,15 @@
-import { useAuth } from "@/context/AuthContext";
+import { useEffect, useState } from "react";
+import { isNil } from "lodash";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { api, apiErrorMessage } from "@/services/api";
 import { toast } from "@/hooks/use-toast";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
 import { SetStateActionType, XYRelation } from "@/types/constant";
 import { Hit } from "@/types/session";
-import axios from "axios";
-import { isNil } from "lodash";
-import { useEffect, useState } from "react";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
-import { ArrowBigLeft, ArrowBigRight } from "lucide-react";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { ShotLocationCanvasOverlay } from "./ShotLocationCanvasOverlay";
+import { Field, ShotFrames } from "./ShotFrames";
 
 const initialHitLocation = { x: 960, y: 540 };
 
@@ -35,19 +27,8 @@ interface EditShotModalProps {
 }
 
 export const EditShotModal = (props: EditShotModalProps) => {
-  const { user } = useAuth();
-
-  const {
-    hit,
-    setIsEditShotModalOpen,
-    isEditShotModalOpen,
-    roundId,
-    poseCanvasRef,
-    targetCanvasRef,
-    seekToFrame,
-    fetchSessionData,
-    captureVideos,
-  } = props;
+  const { hit, setIsEditShotModalOpen, isEditShotModalOpen, roundId, poseCanvasRef, targetCanvasRef, seekToFrame, fetchSessionData, captureVideos } =
+    props;
 
   const [currentShotScore, setCurrentShotScore] = useState<number | null>(null);
   const [currentFrame, setCurrentFrame] = useState<number | null>(null);
@@ -58,34 +39,18 @@ export const EditShotModal = (props: EditShotModalProps) => {
       return;
     }
     try {
-      await axios.post(
-        `${BASE_BACKEND_URL}/edit-manual-shot/${roundId}/${hit.id}`,
-        {
-          frame: currentFrame,
-          score: currentShotScore || 0,
-          pointX: hitLocation.x && hitLocation.y ? hitLocation.x : 0,
-          pointY: hitLocation.x && hitLocation.y ? hitLocation.y : 0,
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
-      );
-      toast({
-        title: "Edit shot data successfully!",
-        description: "Your shot detail has been updated.",
-        variant: "success",
+      await api.patch(`/rounds/${roundId}/shots/${hit.id}`, {
+        frame: currentFrame,
+        score: currentShotScore || 0,
+        pointX: hitLocation.x && hitLocation.y ? hitLocation.x : 0,
+        pointY: hitLocation.x && hitLocation.y ? hitLocation.y : 0,
       });
+      toast({ title: "Shot updated", description: "Your changes have been saved.", variant: "success" });
       setCurrentShotScore(null);
       setHitLocation(initialHitLocation);
       fetchSessionData();
     } catch (error) {
-      toast({
-        title: "Edit shot data Failed",
-        description: `Error: ${error}`,
-        variant: "destructive",
-      });
+      toast({ title: "Couldn't update the shot", description: apiErrorMessage(error), variant: "destructive" });
     }
   };
 
@@ -121,104 +86,80 @@ export const EditShotModal = (props: EditShotModalProps) => {
   }, [captureVideos, isEditShotModalOpen]);
 
   return (
-    <Dialog
-      modal
-      open={isEditShotModalOpen}
-      onOpenChange={setIsEditShotModalOpen}
-    >
+    <Dialog modal open={isEditShotModalOpen} onOpenChange={setIsEditShotModalOpen}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Edit Shot Detail</DialogTitle>
-          <DialogDescription>
-            Wrong Shot Detail? Don't worry, you can edit this shot manually.
-          </DialogDescription>
+          <DialogTitle>Edit shot {hit?.id ?? ""}</DialogTitle>
+          <DialogDescription>Correct the score, move the marker or step to the exact frame of impact.</DialogDescription>
         </DialogHeader>
-        <div className="flex gap-2 flex-col xs:flex-row">
-          <div className="flex-1 rounded-md border overflow-hidden">
-            <canvas
-              ref={poseCanvasRef}
-              className="w-full h-full aspect-video"
+
+        <ShotFrames
+          poseCanvasRef={poseCanvasRef}
+          targetCanvasRef={targetCanvasRef}
+          targetOverlay={<ShotLocationCanvasOverlay hitLocation={hitLocation} setHitLocation={setHitLocation} />}
+        />
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1.6fr]">
+          <Field label="Score" className="col-span-2 sm:col-span-1">
+            <Input
+              inputMode="numeric"
+              className="h-10 rounded-xl tabular-nums"
+              value={String(currentShotScore)}
+              onChange={(event) => {
+                const score = Number(event.target.value);
+                if (!isNaN(score)) {
+                  setCurrentShotScore(score);
+                }
+              }}
             />
-          </div>
-          <div className="flex-1 rounded-md border overflow-hidden relative">
-            <canvas
-              ref={targetCanvasRef}
-              className="w-full h-full aspect-video"
+          </Field>
+          <Field label="Frame" className="col-span-2 sm:col-span-1 sm:row-start-1 sm:col-start-2">
+            <div className="flex items-center gap-2">
+              <Button onClick={onClickPreviousFrame} variant="outline" size="icon" className="h-10 w-10" aria-label="Previous frame">
+                <ChevronLeft size={18} />
+              </Button>
+              <Input value={String(currentFrame?.toFixed(0))} readOnly className="h-10 flex-1 rounded-xl text-center tabular-nums" />
+              <Button onClick={onClickNextFrame} variant="outline" size="icon" className="h-10 w-10" aria-label="Next frame">
+                <ChevronRight size={18} />
+              </Button>
+            </div>
+          </Field>
+          <Field label="X">
+            <Input
+              inputMode="numeric"
+              className="h-10 rounded-xl tabular-nums"
+              value={String(!isNil(hitLocation.x) ? hitLocation.x : "")}
+              onChange={(event) => {
+                const xCoor = Number(event.target.value);
+                if (!isNaN(xCoor)) {
+                  setHitLocation((prev) => ({ ...prev, x: xCoor }));
+                }
+              }}
             />
-            <ShotLocationCanvasOverlay
-              hitLocation={hitLocation}
-              setHitLocation={setHitLocation}
+          </Field>
+          <Field label="Y">
+            <Input
+              inputMode="numeric"
+              className="h-10 rounded-xl tabular-nums"
+              value={String(!isNil(hitLocation.y) ? hitLocation.y : "")}
+              onChange={(event) => {
+                const yCoor = Number(event.target.value);
+                if (!isNaN(yCoor)) {
+                  setHitLocation((prev) => ({ ...prev, y: yCoor }));
+                }
+              }}
             />
-          </div>
+          </Field>
         </div>
-        <div>
-          <div className="flex gap-2 w-full mb-4 flex-col sm:flex-row">
-            <div className="flex-1">
-              <p className="mb-1.5">Score</p>
-              <Input
-                value={String(currentShotScore)}
-                onChange={(event) => {
-                  const score = Number(event.target.value);
-                  if (!isNaN(score)) {
-                    setCurrentShotScore(score);
-                  }
-                }}
-              />
-            </div>
-            <div className="flex-1">
-              <p className="mb-1.5">Time</p>
-              <div className="flex items-center gap-2">
-                <Button onClick={onClickPreviousFrame} variant="outline">
-                  <ArrowBigLeft />
-                </Button>
-                <Input value={String(currentFrame?.toFixed(2))} readOnly />
-                <Button onClick={onClickNextFrame} variant="outline">
-                  <ArrowBigRight />
-                </Button>
-              </div>
-            </div>
-          </div>
-          <div className="mt-4">
-            <p>Location</p>
-            <div className="flex gap-2 mt-2 w-full">
-              <div className="flex gap-1 whitespace-nowrap items-center flex-1">
-                <p>x : </p>
-                <Input
-                  value={String(!isNil(hitLocation.x) ? hitLocation.x : "")}
-                  onChange={(event) => {
-                    const xCoor = Number(event.target.value);
-                    if (!isNaN(xCoor)) {
-                      setHitLocation((prev) => ({
-                        ...prev,
-                        x: xCoor,
-                      }));
-                    }
-                  }}
-                />
-              </div>
-              <div className="flex gap-1 whitespace-nowrap items-center flex-1">
-                <p>y : </p>
-                <Input
-                  value={String(!isNil(hitLocation.y) ? hitLocation.y : "")}
-                  onChange={(event) => {
-                    const yCoor = Number(event.target.value);
-                    if (!isNaN(yCoor)) {
-                      setHitLocation((prev) => ({
-                        ...prev,
-                        y: yCoor,
-                      }));
-                    }
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-          <DialogClose className="w-full mt-4" asChild>
-            <Button className="w-full" onClick={submitShotDataChange}>
-              Submit
-            </Button>
+
+        <DialogFooter className="gap-2">
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
           </DialogClose>
-        </div>
+          <DialogClose asChild>
+            <Button onClick={submitShotDataChange}>Save changes</Button>
+          </DialogClose>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

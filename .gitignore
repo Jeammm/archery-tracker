@@ -1,5 +1,4 @@
+.env
 *.local
-*.prod
 *.DS_Store
-/certs/*
-certbot/
+/scratch/
