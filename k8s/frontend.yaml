@@ -25,7 +25,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: ghcr.io/jeammm/archery-frontend:d73ed20
+          image: ghcr.io/jeammm/archery-frontend:5494cf2
           ports:
             - containerPort: 8080
           readinessProbe:

@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: celery
-          image: ghcr.io/jeammm/archery-backend:d73ed20
+          image: ghcr.io/jeammm/archery-backend:5494cf2
           command: ["celery", "-A", "run.celery", "worker", "--loglevel=info", "--concurrency=2"]
           envFrom:
             - configMapRef: { name: archery-config }
