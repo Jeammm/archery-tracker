@@ -174,7 +174,7 @@ class SessionSocketController:
             emit("targetVideoUploadProgress", {"uploading_status": uploading_status}, to=session_id)
 
     def target_upload_completed(self, sid, session_id, round_id, recording_start_timestamp):
-        if not self._is_member(sid, session_id) or not round_id:
+        if not self._is_member(sid, session_id) or not ObjectId.is_valid(round_id or ""):
             return
         rnd = db[ROUND_COLLECTION].find_one({"_id": ObjectId(round_id), "session_id": ObjectId(session_id)})
         if not rnd:
