@@ -1,159 +1,106 @@
-import { useState } from "react";
-import { useNavigate, useLocation, Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Activity, Crosshair, ScanLine, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { Credentials } from "@/types/auth";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { useTheme } from "@/components/theme-provider";
+import { renderGoogleButton } from "@/services/googleIdentity";
+import { Logo } from "@/components/layout/Logo";
 import { Loader } from "@/components/ui/loader";
 
-import StatBanner from "@/assets/stat_banner.png";
-import StatBannerLight from "@/assets/stat_banner_light.png";
-import { useTheme } from "@/components/theme-provider";
-import { cn } from "@/lib/utils";
+const FEATURES = [
+  { icon: Crosshair, title: "Automatic scoring", text: "Every arrow detected and scored from your target camera." },
+  { icon: ScanLine, title: "Form analysis", text: "Pose tracking on each shot: draw, anchor and release." },
+  { icon: Activity, title: "Progress over time", text: "Accuracy, time-to-shoot and trends across sessions." },
+];
+
+/** Only allow in-app redirects after login. */
+const safeNext = (next: string | null) => (next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard");
 
 const Login = () => {
+  const { user, loginWithGoogle } = useAuth();
   const { lightOrDark } = useTheme();
-  const [credentials, setCredentials] = useState<Credentials>({
-    email: "",
-    password: "",
-  });
-  const { login } = useAuth();
-  const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  const [params] = useSearchParams();
+  const buttonRef = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const next = safeNext(params.get("next"));
+  const tokenExpired = Boolean((location.state as { tokenExpired?: boolean } | null)?.tokenExpired);
 
-  const [isLoginFailed, setIsLoginFailed] = useState<boolean>(false);
+  useEffect(() => {
+    if (!buttonRef.current) return;
+    setError(null);
+    renderGoogleButton(
+      buttonRef.current,
+      async (credential) => {
+        setIsSigningIn(true);
+        const ok = await loginWithGoogle(credential);
+        setIsSigningIn(false);
+        if (ok) navigate(next, { replace: true });
+      },
+      lightOrDark === "dark" ? "dark" : "light",
+    ).catch((e: Error) => setError(e.message));
+  }, [lightOrDark, loginWithGoogle, navigate, next]);
 
-  const handleSubmit = async () => {
-    setLoading(true);
-    const success = await login(credentials);
-    setLoading(false);
-    if (success) {
-      const origin =
-        (location.state as { from: { pathname: string } })?.from?.pathname ||
-        "/dashboard";
-      navigate(origin);
-    } else {
-      setIsLoginFailed(true);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="w-screen h-screen fixed top-0 left-0 flex items-center justify-center">
-        <Loader />
-      </div>
-    );
-  }
+  if (user) return <Navigate to={next} replace />;
 
   return (
-    <div
-      className={cn([
-        "flex items-center justify-center min-h-screen px-4 flex-col",
-        lightOrDark === "dark" ? "bg-grid-pattern" : "bg-grid-pattern-light",
-      ])}
-    >
-      {location.state?.tokenExpired && (
-        <div className="w-full mb-4 max-w-[80%] md:max-w-4xl p-2 border rounded-lg text-center text-amber-600 border-amber-600">
-          Your login credential is expired, please login again 🥺
+    <div className="grid min-h-[100svh] lg:grid-cols-2">
+      <section className="relative hidden overflow-hidden border-r border-border/60 bg-card/40 p-12 lg:flex lg:flex-col">
+        <div className="bg-glow absolute inset-0" />
+        <div className="bg-grid-pattern absolute inset-0 [mask-image:radial-gradient(ellipse_at_top_left,black,transparent_70%)]" />
+        <Logo className="relative" />
+        <div className="relative mt-auto max-w-md">
+          <h2 className="text-4xl font-semibold leading-tight tracking-tight">
+            Train smarter. <span className="text-gradient">Every arrow counts.</span>
+          </h2>
+          <ul className="mt-10 space-y-6">
+            {FEATURES.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="flex gap-4">
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary/15 text-primary">
+                  <Icon size={20} />
+                </div>
+                <div>
+                  <p className="font-medium">{title}</p>
+                  <p className="text-sm text-muted-foreground">{text}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
-      )}
-      <div className="flex w-full max-w-[80%] md:max-w-4xl overflow-hidden bg-background rounded-lg drop-shadow-lg">
-        <div className="w-full md:w-1/2 p-6 flex items-center border rounded-lg md:rounded-r-none">
-          <div className="w-full">
-            <Link to="/">
-              <h3 className="font-bold text-3xl mb-2 text-center">
-                Archery Tracker
-              </h3>
-            </Link>
-            <h2 className="mb-10 text-lg text-center font-light">
-              Sign in with your email address
-            </h2>
-            <form onSubmit={handleSubmit}>
-              <div className="space-y-4">
-                <div>
-                  <p className="mb-2">Email address</p>
-                  <Input
-                    value={credentials.email}
-                    onChange={(event) => {
-                      setIsLoginFailed(false);
-                      setCredentials({
-                        ...credentials,
-                        email: event.target.value,
-                      });
-                    }}
-                    className={cn([
-                      isLoginFailed && "border-red-500 text-red-500",
-                    ])}
-                    tabIndex={1}
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between mb-2">
-                    <p>Password</p>
-                    <Link
-                      to="/forgot-password"
-                      className="text-sm text-muted-foreground"
-                    >
-                      Forgot your password?
-                    </Link>
-                  </div>
-                  <Input
-                    type="password"
-                    value={credentials.password}
-                    onChange={(event) => {
-                      setIsLoginFailed(false);
-                      setCredentials({
-                        ...credentials,
-                        password: event.target.value,
-                      });
-                    }}
-                    tabIndex={2}
-                    className={cn([
-                      isLoginFailed && "border-red-500 text-red-500",
-                    ])}
-                  />
-                </div>
-              </div>
-              {isLoginFailed && (
-                <p className="text-red-500">
-                  Incorrect email address or password, please try again
-                </p>
-              )}
+      </section>
 
-              <Button className="w-full mt-6" onClick={handleSubmit}>
-                SIGN IN
-              </Button>
-            </form>
+      <section className="bg-glow flex flex-col items-center justify-center p-6 lg:bg-none">
+        <Logo className="mb-12 lg:hidden" />
+        <div className="surface w-full max-w-sm p-8">
+          <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            {tokenExpired ? "Your session expired. Sign in again to continue." : "Sign in with your Google account to continue."}
+          </p>
+
+          <div className="mt-8 flex min-h-[44px] justify-center">
+            {isSigningIn ? (
+              <Loader spinnerSize="md"><span className="text-sm text-muted-foreground">Signing in…</span></Loader>
+            ) : (
+              <div ref={buttonRef} className="flex w-full justify-center" />
+            )}
+          </div>
+          {error && (
+            <p className="mt-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-center text-sm text-destructive">
+              {error}
+            </p>
+          )}
+
+          <div className="mt-8 flex items-center gap-2 text-xs text-muted-foreground">
+            <ShieldCheck size={14} className="shrink-0" />
+            We only read your name, email and profile picture from Google.
           </div>
         </div>
-        <div className="hidden md:block w-1/2 p-4 bg-background">
-          <div className="w-full h-[420px]">
-            <img
-              src={StatBanner}
-              alt="Sign up"
-              className={cn([
-                "w-full h-full object-cover",
-                lightOrDark === "light" && "hidden",
-              ])}
-            />
-            <img
-              src={StatBannerLight}
-              alt="Sign up"
-              className={cn([
-                "w-full h-full object-cover",
-                lightOrDark === "dark" && "hidden",
-              ])}
-            />
-          </div>
-        </div>
-      </div>
-      <div className="w-full max-w-[80%] md:max-w-4xl bg-background flex border rounded-lg p-4 justify-center gap-1.5 mt-4">
-        <p>New to Archery Tracker?</p>
-        <Link to="/register" className="text-[#4493f8]">
-          SIGN UP
+        <Link to="/" className="mt-6 text-sm text-muted-foreground hover:text-foreground">
+          ← Back to home
         </Link>
-      </div>
+      </section>
     </div>
   );
 };

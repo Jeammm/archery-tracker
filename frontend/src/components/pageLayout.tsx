@@ -1,77 +1,87 @@
-import { NavBar } from "@/components/header/NavBar";
-import { Button } from "./ui/button";
-import { Link, useLocation } from "react-router-dom";
-import { Sheet, SheetContent } from "./ui/sheet";
 import { useEffect, useState } from "react";
-import { Icon } from "lucide-react";
-import { targetArrow } from "@lucide/lab";
+import { NavLink, useLocation } from "react-router-dom";
+import { LayoutDashboard, History, UserRound, Menu, Crosshair } from "lucide-react";
+import { Sheet, SheetContent } from "./ui/sheet";
+import { Button } from "./ui/button";
+import { Logo } from "./layout/Logo";
+import { UserMenu } from "./layout/UserMenu";
+import { cn } from "@/lib/utils";
 
-export const PageLayout = (props: { children?: React.ReactElement }) => {
-  const { children } = props;
+const NAV_ITEMS = [
+  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/sessions", label: "Sessions", icon: History },
+  { to: "/profile", label: "Profile", icon: UserRound },
+];
+
+const Navigation = () => (
+  <nav className="flex flex-col gap-1">
+    <NavLink
+      to="/trainingSession"
+      className={({ isActive }) =>
+        cn(
+          "mb-4 flex items-center justify-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-sm transition-all hover:shadow-glow",
+          isActive && "shadow-glow",
+        )
+      }
+    >
+      <Crosshair size={18} /> Start training
+    </NavLink>
+    {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
+      <NavLink
+        key={to}
+        to={to}
+        className={({ isActive }) =>
+          cn(
+            "flex items-center gap-3 rounded-xl px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+            isActive && "bg-accent font-medium text-foreground",
+          )
+        }
+      >
+        <Icon size={18} /> {label}
+      </NavLink>
+    ))}
+  </nav>
+);
+
+export const PageLayout = ({ children }: { children?: React.ReactElement }) => {
   const location = useLocation();
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  const [isSideMenuOpen, setIsSideMenuOpen] = useState<boolean>(false);
-
-  const sideBarMenus = ["Dashboard", "Sessions", "Profile"];
-
-  useEffect(() => {
-    setIsSideMenuOpen(false);
-  }, [location]);
-
-  const SideMenues = () => {
-    return (
-      <>
-        <Link to="/trainingSession">
-          <Button className="w-full mb-4 py-6 text-base">
-            <div className="flex gap-2 items-center">
-              <Icon iconNode={targetArrow} />
-              <p>Start Training</p>
-            </div>
-          </Button>
-        </Link>
-        {sideBarMenus.map((menu) => {
-          const path = `/${menu.toLowerCase()}`;
-          return (
-            <Link to={path} key={menu}>
-              <Button
-                variant="ghost"
-                className="w-full mb-2"
-                data-state={location.pathname === path ? "selected" : ""}
-              >
-                <p className="text-start w-full">{menu}</p>
-              </Button>
-            </Link>
-          );
-        })}
-      </>
-    );
-  };
+  useEffect(() => setIsMenuOpen(false), [location.pathname]);
 
   return (
-    <>
-      <NavBar setIsSideMenuOpen={setIsSideMenuOpen} />
-      <div className="flex flex-col items-center">
-        <div className="flex flex-1 overflow-hidden max-w-[1344px] w-full">
-          <Sheet open={isSideMenuOpen} onOpenChange={setIsSideMenuOpen}>
-            <SheetContent side="left" className="w-[300px]" disableDefaultClose>
-              <div>
-                <h3 className="font-bold text-xl mb-6">Archery Tracker</h3>
-                <SideMenues />
-              </div>
-            </SheetContent>
-          </Sheet>
-          <aside className="relative w-60 flex-shrink-0 pt-24 hidden lg:block pl-4">
-            <div className="w-full h-1" />
-            <div className="fixed w-56">
-              <SideMenues />
-            </div>
-          </aside>
-
-          <main className="overflow-y-auto p-2.5 md:p-4 pt-20 md:pt-24 no-scrollbar flex-1 min-h-screen flex flex-col">
-            {children}
-          </main>
+    <div className="min-h-screen bg-background">
+      {/* Desktop sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-border/60 bg-card/40 p-4 backdrop-blur-xl lg:flex">
+        <Logo to="/dashboard" className="mb-8 px-2 pt-1" />
+        <Navigation />
+        <div className="mt-auto">
+          <UserMenu />
         </div>
-      </div>
-    </>
+      </aside>
+
+      {/* Mobile top bar */}
+      <header className="sticky top-0 z-40 flex h-14 items-center gap-2 border-b border-border/60 bg-background/80 px-3 backdrop-blur-xl lg:hidden">
+        <Button variant="ghost" size="icon" onClick={() => setIsMenuOpen(true)} aria-label="Open menu">
+          <Menu size={20} />
+        </Button>
+        <Logo to="/dashboard" />
+        <div className="ml-auto">
+          <UserMenu compact />
+        </div>
+      </header>
+      <Sheet open={isMenuOpen} onOpenChange={setIsMenuOpen}>
+        <SheetContent side="left" className="w-72 p-4" disableDefaultClose>
+          <Logo to="/dashboard" className="mb-8 px-2 pt-1" />
+          <Navigation />
+        </SheetContent>
+      </Sheet>
+
+      <main className="lg:pl-64">
+        <div className="mx-auto flex min-h-[calc(100vh-3.5rem)] w-full max-w-7xl flex-col px-4 py-6 md:px-8 md:py-8 lg:min-h-screen">
+          {children}
+        </div>
+      </main>
+    </div>
   );
 };

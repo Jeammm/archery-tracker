@@ -1,3 +1,4 @@
+import { api } from "@/services/api";
 import {
   CardEmpty,
   CardSkeleton,
@@ -5,7 +6,6 @@ import {
   SessionCard,
 } from "@/components/stats/SessionCard";
 import { Session, Stats } from "@/types/session";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
 import { useAuth } from "@/context/AuthContext";
 import { format } from "date-fns";
 import { LineChartLabel } from "@/components/chart-line-label";
@@ -41,13 +41,7 @@ export const Dashboard = () => {
 
   const fetchSessionsData = useCallback(async () => {
     try {
-      const response = await axios.get<Session[]>(
-        `${BASE_BACKEND_URL}/sessions`,
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
+      const response = await api.get<Session[]>("/sessions"
       );
       setSessions(response.data);
       setError(null); // Clear any previous errors
@@ -69,13 +63,7 @@ export const Dashboard = () => {
 
   const fetchStatsData = useCallback(async () => {
     try {
-      const response = await axios.get<Stats>(
-        `${BASE_BACKEND_URL}/dashboard-stats`,
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
+      const response = await api.get<Stats>("/dashboard-stats"
       );
       setStats(response.data);
       setError(null);

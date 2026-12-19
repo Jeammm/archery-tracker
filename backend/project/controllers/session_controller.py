@@ -2,6 +2,7 @@ from datetime import datetime
 from bson.objectid import ObjectId
 from datetime import timezone
 from flask import jsonify, request
+from project import storage
 from project.constants.constants import SESSION_COLLECTION, ROUND_COLLECTION
 from ..db import db
 
@@ -12,6 +13,17 @@ def sort_hit_by_id(round_item):
         sorted_hit = sorted(round_item['score'], key=lambda x: x["id"])
         round_item['score'] = sorted_hit
     
+    return round_item
+
+def sign_round_media(round_item):
+    """Replace stored object keys with short-lived URLs the browser can open."""
+    round_item['target_video_url'] = storage.presign_get(round_item.get('target_video_key'))
+    round_item['pose_video_url'] = storage.presign_get(round_item.get('pose_video_key'))
+    for hit in round_item.get('score') or []:
+        if hit.get('target_image_key'):
+            hit['target_image_url'] = storage.presign_get(hit['target_image_key'])
+        if hit.get('pose_image_key'):
+            hit['pose_image_url'] = storage.presign_get(hit['pose_image_key'])
     return round_item
 
 def add_rounds_to_sessions(sessions):
@@ -31,7 +43,7 @@ def add_rounds_to_sessions(sessions):
         round_time = 0
         
         for round_item in rounds:
-            round_item = sort_hit_by_id(round_item)
+            round_item = sign_round_media(sort_hit_by_id(round_item))
             round_item['_id'] = str(round_item['_id'])
             round_item['session_id'] = str(round_item['session_id'])
             
@@ -59,6 +71,8 @@ def add_rounds_to_sessions(sessions):
             for feature in features:
                 feature_count += 1
                 for key, value in feature.items():
+                    if not isinstance(value, (int, float)):
+                        continue
                     if key not in total_feature:
                         total_feature[key] = 0
                     total_feature[key] += value
@@ -182,5 +196,19 @@ def end_session_by_id(user_id, session_id):
             return jsonify(session)
         else:
             return jsonify({'error': 'Session not found'}), 404
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+def delete_session_by_id(user_id, session_id):
+    try:
+        session = collection.find_one({'_id': ObjectId(session_id), 'user_id': ObjectId(user_id)})
+        if not session:
+            return jsonify({'error': 'Session not found'}), 404
+        rounds = db[ROUND_COLLECTION]
+        for round_item in rounds.find({'session_id': session['_id']}, {'_id': 1}):
+            storage.delete_prefix(storage.round_key(str(round_item['_id']), ''))
+        rounds.delete_many({'session_id': session['_id']})
+        collection.delete_one({'_id': session['_id']})
+        return jsonify({'message': 'Session deleted'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500

@@ -1,3 +1,4 @@
+import { api } from "@/services/api";
 import { DetailedShotData } from "@/components/stats/DetailedShotData";
 import { GeneralData } from "@/components/stats/GeneralData";
 import { SessionSummary } from "@/components/stats/SessionSummary";
@@ -21,10 +22,7 @@ import {
   SelectTrigger,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useAuth } from "@/context/AuthContext";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
 import { Session } from "@/types/session";
-import axios from "axios";
 import { format } from "date-fns";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -35,7 +33,6 @@ import {
 } from "react-router-dom";
 
 export const SessionDetail = () => {
-  const { user } = useAuth();
   const { sessionId } = useParams();
   const navigate = useNavigate();
 
@@ -53,14 +50,8 @@ export const SessionDetail = () => {
 
   const onClickEndSession = async (roundExist: boolean) => {
     try {
-      await axios.post(
-        `${BASE_BACKEND_URL}/end-sessions/${sessionId}`,
-        {},
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
+      await api.post(`/end-sessions/${sessionId}`,
+        {}
       );
       if (roundExist) {
         navigate(0);
@@ -74,13 +65,7 @@ export const SessionDetail = () => {
 
   const fetchSessionData = async () => {
     try {
-      const response = await axios.get(
-        `${BASE_BACKEND_URL}/sessions/${sessionId}`,
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
+      const response = await api.get(`/sessions/${sessionId}`
       );
       setSession(response.data);
 

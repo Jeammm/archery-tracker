@@ -1,9 +1,7 @@
-import { useAuth } from "@/context/AuthContext";
+import { api } from "@/services/api";
 import { toast } from "@/hooks/use-toast";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
 import { SetStateActionType, XYRelation } from "@/types/constant";
 import { Hit } from "@/types/session";
-import axios from "axios";
 import { isNil } from "lodash";
 import { useEffect, useState } from "react";
 import {
@@ -35,7 +33,6 @@ interface EditShotModalProps {
 }
 
 export const EditShotModal = (props: EditShotModalProps) => {
-  const { user } = useAuth();
 
   const {
     hit,
@@ -58,18 +55,12 @@ export const EditShotModal = (props: EditShotModalProps) => {
       return;
     }
     try {
-      await axios.post(
-        `${BASE_BACKEND_URL}/edit-manual-shot/${roundId}/${hit.id}`,
+      await api.patch(`/rounds/${roundId}/shots/${hit.id}`,
         {
           frame: currentFrame,
           score: currentShotScore || 0,
           pointX: hitLocation.x && hitLocation.y ? hitLocation.x : 0,
           pointY: hitLocation.x && hitLocation.y ? hitLocation.y : 0,
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
         }
       );
       toast({

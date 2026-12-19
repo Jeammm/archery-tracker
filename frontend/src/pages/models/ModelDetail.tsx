@@ -1,9 +1,8 @@
+import { api } from "@/services/api";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/context/AuthContext";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
 import { TargetModel } from "@/types/constant";
-import axios from "axios";
 import { Copy, Pencil } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -21,13 +20,7 @@ export const ModelDetail = () => {
 
   const fetchModelData = useCallback(async () => {
     try {
-      const response = await axios.get<TargetModel>(
-        `${BASE_BACKEND_URL}/models/${modelName}`,
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
+      const response = await api.get<TargetModel>(`/models/${modelName}`
       );
       setModelData(response.data);
     } catch (error) {

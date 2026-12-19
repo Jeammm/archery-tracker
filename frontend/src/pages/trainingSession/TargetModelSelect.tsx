@@ -1,11 +1,10 @@
+import { api } from "@/services/api";
 import { Link, useNavigate } from "react-router-dom";
 
 import { TargetModel } from "@/types/constant";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
 import { useAuth } from "@/context/AuthContext";
-import axios from "axios";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useCallback, useEffect, useState } from "react";
 import { CircleHelp, Crosshair } from "lucide-react";
@@ -29,8 +28,7 @@ export const TargetModelSelect = () => {
 
   const onClickStart = async (modelData: TargetModel) => {
     try {
-      const response = await axios.post(
-        `${BASE_BACKEND_URL}/sessions`,
+      const response = await api.post("/sessions",
         { model: modelData.model },
         {
           headers: {
@@ -48,11 +46,7 @@ export const TargetModelSelect = () => {
 
   const fetchModels = useCallback(async () => {
     try {
-      const response = await axios.get(`${BASE_BACKEND_URL}/models`, {
-        headers: {
-          Authorization: `Bearer ${user?.token || ""}`,
-        },
-      });
+      const response = await api.get("/models");
 
       setModels(response.data);
     } catch (error) {

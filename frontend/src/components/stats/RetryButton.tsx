@@ -1,6 +1,4 @@
-import { useAuth } from "@/context/AuthContext";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
-import axios from "axios";
+import { api } from "@/services/api";
 import { useNavigate } from "react-router-dom";
 import { Button } from "../ui/button";
 import { RefreshCw, TriangleAlert } from "lucide-react";
@@ -22,21 +20,14 @@ interface SessionDataProps {
 }
 
 export const RetryButton = (props: SessionDataProps) => {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const { round, className, refreshAfterRetry, fetchSessionsData } = props;
 
   const onClickRetryProcess = async (event: React.MouseEvent<HTMLElement>) => {
     event.stopPropagation();
     try {
-      await axios.post(
-        `${BASE_BACKEND_URL}/process-target/${round._id}`,
-        {},
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
+      await api.post(`/rounds/${round._id}/process`,
+        {}
       );
       refreshAfterRetry && navigate(0);
       fetchSessionsData && fetchSessionsData();

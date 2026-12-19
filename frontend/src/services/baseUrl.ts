@@ -1,4 +1,3 @@
-export const BASE_BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
-export const DEFAULT_EMAIL = import.meta.env.VITE_DEFAULT_EMAIL;
-export const DEFAULT_PASSWORD = import.meta.env.VITE_DEFAULT_PASSWORD;
+// The SPA, the API (/api) and Socket.IO are served from one origin by the ingress.
+export const BASE_BACKEND_URL = "/api";
 export const BASE_FRONTEND_URL = window.location.origin;

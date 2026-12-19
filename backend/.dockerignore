@@ -1,5 +1,7 @@
-node_modules
 .git
 .DS_Store
 __pycache__
 venv
+.env
+project/core/res/output
+project/core/res/input/video.mp4

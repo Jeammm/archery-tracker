@@ -3,7 +3,10 @@ from project.constants.constants import ACCOUNT_COLLECTION, MODEL_COLLECTION
 from bson.objectid import ObjectId
 from flask import jsonify, request
 from ..db import db
-import cloudinary.uploader
+import uuid
+import cv2
+import numpy as np
+from project import storage
 
 model_collection = db[MODEL_COLLECTION]
 account_collection = db[ACCOUNT_COLLECTION]
@@ -11,16 +14,18 @@ account_collection = db[ACCOUNT_COLLECTION]
 def add_creator_to_models(models):
     """Helper function to add round results to each session and determine processing status."""
     for model in models:
-        creator_id = model['created_by']
-        creator = account_collection.find_one({"_id": ObjectId(creator_id)})
-        model['created_by'] = creator['name']
-        
-        if "updated_by" in model:
-            updater_id = model['updated_by']
-            updater = account_collection.find_one({"_id": ObjectId(updater_id)})
-            model['updated_by'] = updater['name']
-            
+        model['created_by'] = _account_name(model.get('created_by'), default='System')
+        if model.get('updated_by'):
+            model['updated_by'] = _account_name(model['updated_by'])
+        if model.get('image_key'):
+            model['model_path'] = storage.presign_get(model['image_key'])
     return models
+
+def _account_name(account_id, default='Unknown'):
+    if not account_id:
+        return default
+    account = account_collection.find_one({"_id": ObjectId(account_id)}, {"name": 1})
+    return account['name'] if account else default
 
 def convert_object_ids(data):
     """Helper function to convert ObjectId fields to strings."""
@@ -61,23 +66,29 @@ def create_model(user_id):
         if not image or not model_name or not bullseye_point_x or not bullseye_point_y or not inner_diameter or not rings_amount:
             return jsonify({'error': 'Model data in the request body is not completed'}), 400
 
-        # Upload the image to Cloudinary
-        upload_result = cloudinary.uploader.upload(image, resource_type='image')
+        image_bytes = image.read()
+        decoded = cv2.imdecode(np.frombuffer(image_bytes, np.uint8), cv2.IMREAD_COLOR)
+        if decoded is None:
+            return jsonify({'error': 'The uploaded file is not a readable image'}), 400
+        image_height, image_width = decoded.shape[:2]
 
-        # Get the URL of the uploaded image
-        image_url = upload_result.get("secure_url")
-        image_width = upload_result.get("width")
-        image_height = upload_result.get("height")
+        model_slug = "_".join(model_name.lower().split(" "))
+        if model_collection.find_one({'model': model_slug}):
+            return jsonify({'error': 'A model with this name already exists'}), 409
+
+        image_key = f"models/{uuid.uuid4().hex}.jpg"
+        ok, encoded = cv2.imencode('.jpg', decoded, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        storage.put_bytes(encoded.tobytes(), image_key, 'image/jpeg')
 
         created_date = datetime.now(timezone.utc)
         model_data = {
-            "model_path": image_url,
+            "image_key": image_key,
             "bullseye_point": [int(bullseye_point_x), int(bullseye_point_y)],
             "inner_diameter_px": int(inner_diameter),
             "inner_diameter_inch": 1.5,
             "rings_amount": int(rings_amount),
             "model_name": model_name,
-            "model": "_".join(model_name.lower().split(" ")),
+            "model": model_slug,
             "created_at": created_date,
             "model_size": [int(image_width), int(image_height)],
             "created_by": ObjectId(user_id)
@@ -112,7 +123,6 @@ def update_model_by_id(user_id, model_id):
                 "inner_diameter_inch": 1.5,
                 "rings_amount": int(rings_amount),
                 "model_name": model_name,
-                "model": "_".join(model_name.lower().split(" ")),
                 "updated_by": ObjectId(user_id)
             }
             result = model_collection.update_one({'_id': model["_id"]}, {'$set': updated_model_data})

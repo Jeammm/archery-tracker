@@ -1,39 +1,44 @@
 import os
-# from dotenv import load_dotenv
-# load_dotenv() 
+
+
+def _env(name, default=None):
+    value = os.getenv(name)
+    return value if value not in (None, "") else default
+
+
+REDIS_URL = _env("REDIS_URL", "redis://redis:6379/0")
+
 
 class Config:
-    DEBUG = True
-    MONGO_URI = os.getenv("MONGODB_URI")
-    SECRET_KEY = os.getenv("SECRET_KEY")
-    CELERY_CONFIG = {"broker_url": "redis://redis", "result_backend": "redis://redis"}
-    BYTEARK_TOKEN = os.getenv("BYTEARK_TOKEN")
-    BYTEARK_PROJECT_KEY = os.getenv("BYTEARK_PROJECT_KEY")
-    FRONTEND_BASE_URL = os.getenv("VITE_FRONTEND_URL")
-    SENDGRID_API_KEY = os.getenv("SENDGRID_API_KEY")
-    EMAIL_SENDER = os.getenv("EMAIL_SENDER")
-    CLOUDINARY_CLOUD_NAME = os.getenv('CLOUDINARY_CLOUD_NAME')
-    CLOUDINARY_API_KEY = os.getenv('CLOUDINARY_API_KEY')
-    CLOUDINARY_API_SECRET = os.getenv('CLOUDINARY_API_SECRE')
-    
-    POSE_VIDEO_CONTROL_URL = os.getenv('POSE_VIDEO_CONTROL_URL')
-    TARGET_VIDEO_CONTROL_URL = os.getenv('TARGET_VIDEO_CONTROL_URL')
-    
-    POSE_VIDEO_DEMO1_URL = os.getenv('POSE_VIDEO_DEMO1_URL')
-    TARGET_VIDEO_DEMO1_URL = os.getenv('TARGET_VIDEO_DEMO1_URL')
-    POSE_VIDEO_DEMO2_URL = os.getenv('POSE_VIDEO_DEMO2_URL')
-    TARGET_VIDEO_DEMO2_URL = os.getenv('TARGET_VIDEO_DEMO2_URL')
-    POSE_VIDEO_DEMO3_URL = os.getenv('POSE_VIDEO_DEMO3_URL')
-    TARGET_VIDEO_DEMO3_URL = os.getenv('TARGET_VIDEO_DEMO3_URL')
-    
-    POSE_VIDEO_DEMO4_URL = os.getenv('POSE_VIDEO_DEMO4_URL')
-    TARGET_VIDEO_DEMO4_URL = os.getenv('TARGET_VIDEO_DEMO4_URL')
-    POSE_VIDEO_DEMO5_URL = os.getenv('POSE_VIDEO_DEMO5_URL')
-    TARGET_VIDEO_DEMO5_URL = os.getenv('TARGET_VIDEO_DEMO5_URL')
-    POSE_VIDEO_DEMO6_URL = os.getenv('POSE_VIDEO_DEMO6_URL')
-    TARGET_VIDEO_DEMO6_URL = os.getenv('TARGET_VIDEO_DEMO6_URL')
-    POSE_VIDEO_DEMO7_URL = os.getenv('POSE_VIDEO_DEMO7_URL')
-    TARGET_VIDEO_DEMO7_URL = os.getenv('TARGET_VIDEO_DEMO7_URL')
-    POSE_VIDEO_DEMO8_URL = os.getenv('POSE_VIDEO_DEMO8_URL')
-    TARGET_VIDEO_DEMO8_URL = os.getenv('TARGET_VIDEO_DEMO8_URL')
-    
+    DEBUG = _env("FLASK_DEBUG", "0") == "1"
+
+    # Auth: users sign in with Google only; the app then issues its own JWT.
+    SECRET_KEY = _env("SECRET_KEY")
+    GOOGLE_CLIENT_ID = _env("GOOGLE_CLIENT_ID")
+    JWT_TTL_DAYS = int(_env("JWT_TTL_DAYS", "7"))
+
+    # MongoDB (in-cluster StatefulSet)
+    MONGO_URI = _env("MONGODB_URI", "mongodb://mongodb:27017")
+    MONGO_DB_NAME = _env("MONGODB_DB", "archery")
+
+    # Object storage (RustFS, S3-compatible)
+    S3_ENDPOINT = _env("S3_ENDPOINT", "http://rustfs:9000")
+    # Endpoint that browsers reach; presigned URLs are signed for this host.
+    S3_PUBLIC_ENDPOINT = _env("S3_PUBLIC_ENDPOINT", "http://localhost:8080")
+    S3_ACCESS_KEY = _env("S3_ACCESS_KEY")
+    S3_SECRET_KEY = _env("S3_SECRET_KEY")
+    S3_BUCKET = _env("S3_BUCKET", "archery-media")
+    S3_REGION = _env("S3_REGION", "us-east-1")
+    PRESIGN_GET_TTL = int(_env("PRESIGN_GET_TTL", str(6 * 3600)))
+    PRESIGN_PUT_TTL = int(_env("PRESIGN_PUT_TTL", str(2 * 3600)))
+
+    # Scratch space for the video workers
+    WORK_DIR = _env("WORK_DIR", "/tmp/archery")
+
+    CELERY_CONFIG = {
+        "broker_url": REDIS_URL,
+        "result_backend": REDIS_URL,
+        "task_acks_late": True,
+        "worker_prefetch_multiplier": 1,
+        "result_expires": 24 * 3600,
+    }

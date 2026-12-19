@@ -1,6 +1,4 @@
-import axios from "axios";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
-import { useAuth } from "@/context/AuthContext";
+import { api } from "@/services/api";
 import { toast } from "@/hooks/use-toast";
 import { Link, useNavigate } from "react-router-dom";
 import { ManageModel } from "@/components/model/ManageModel";
@@ -9,7 +7,6 @@ import GoodExample from "/olympic_standard_target.jpg";
 import BadExample from "/bad_example.jpeg";
 
 export const ModelCreate = () => {
-  const { user } = useAuth();
   const navigate = useNavigate();
 
   const onClickSubmitTargetData = async (
@@ -33,12 +30,7 @@ export const ModelCreate = () => {
       formData.append("innerDiameter", String(innerDiameter));
       formData.append("ringsAmount", String(ringsAmount));
 
-      await axios.post(`${BASE_BACKEND_URL}/models`, formData, {
-        headers: {
-          Authorization: `Bearer ${user?.token || ""}`,
-          "Content-Type": "multipart/form-data",
-        },
-      });
+      await api.post("/models", formData);
 
       toast({
         title: "Add new target model successfully!",

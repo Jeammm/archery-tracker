@@ -1,9 +1,7 @@
-import { useAuth } from "@/context/AuthContext";
+import { api } from "@/services/api";
 import { toast } from "@/hooks/use-toast";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
 import { SetStateActionType } from "@/types/constant";
 import { Hit } from "@/types/session";
-import axios from "axios";
 import {
   Dialog,
   DialogClose,
@@ -23,7 +21,6 @@ interface DeleteShotModalProps {
 }
 
 export const DeleteShotModal = (props: DeleteShotModalProps) => {
-  const { user } = useAuth();
 
   const {
     hit,
@@ -38,13 +35,7 @@ export const DeleteShotModal = (props: DeleteShotModalProps) => {
       return;
     }
     try {
-      await axios.delete(
-        `${BASE_BACKEND_URL}/delete-shot/${roundId}/${hit.id}`,
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
+      await api.delete(`/rounds/${roundId}/shots/${hit.id}`
       );
       toast({
         title: "Remove shot data successfully!",

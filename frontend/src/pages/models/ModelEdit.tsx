@@ -1,12 +1,11 @@
+import { api } from "@/services/api";
 import {
   ManageModel,
   ManageModelSkeleton,
 } from "@/components/model/ManageModel";
 import { useAuth } from "@/context/AuthContext";
 import { toast } from "@/hooks/use-toast";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
 import { TargetModel } from "@/types/constant";
-import axios from "axios";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
@@ -18,13 +17,7 @@ export const ModelEdit = () => {
 
   const fetchModelData = useCallback(async () => {
     try {
-      const response = await axios.get<TargetModel>(
-        `${BASE_BACKEND_URL}/models/${modelName}`,
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
-        }
+      const response = await api.get<TargetModel>(`/models/${modelName}`
       );
       setModelData(response.data);
     } catch (error) {
@@ -51,12 +44,7 @@ export const ModelEdit = () => {
       formData.append("innerDiameter", String(innerDiameter));
       formData.append("ringsAmount", String(ringsAmount));
 
-      await axios.patch(`${BASE_BACKEND_URL}/models/${modelId}`, formData, {
-        headers: {
-          Authorization: `Bearer ${user?.token || ""}`,
-          "Content-Type": "multipart/form-data",
-        },
-      });
+      await api.patch(`/models/${modelId}`, formData);
 
       toast({
         title: "Update target model successfully!",

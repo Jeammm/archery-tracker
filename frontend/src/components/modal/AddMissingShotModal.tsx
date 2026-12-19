@@ -1,6 +1,4 @@
-import { useAuth } from "@/context/AuthContext";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
-import axios from "axios";
+import { api } from "@/services/api";
 import { isNil } from "lodash";
 import { useEffect, useState } from "react";
 import { Button } from "../ui/button";
@@ -31,7 +29,6 @@ interface AddMissingShotModalProps {
 const initialHitLocation = { x: 960, y: 540 };
 
 export const AddMissingShotModal = (props: AddMissingShotModalProps) => {
-  const { user } = useAuth();
 
   const {
     isAddShotModalOpen,
@@ -49,18 +46,12 @@ export const AddMissingShotModal = (props: AddMissingShotModalProps) => {
 
   const submitManualShot = async () => {
     try {
-      await axios.post(
-        `${BASE_BACKEND_URL}/add-manual-shot/${roundId}`,
+      await api.post(`/rounds/${roundId}/shots`,
         {
           frame: (currentTime * FPS).toFixed(0),
           score: scoreInput || 0,
           pointX: hitLocation.x && hitLocation.y ? hitLocation.x : 0,
           pointY: hitLocation.x && hitLocation.y ? hitLocation.y : 0,
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${user?.token || ""}`,
-          },
         }
       );
       toast({

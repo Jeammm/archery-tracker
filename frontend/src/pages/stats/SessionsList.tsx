@@ -1,12 +1,10 @@
 import { DataTableColumnHeader } from "@/components/dataTable/column-header";
 import { DataTable } from "@/components/dataTable/data-table";
-import { useAuth } from "@/context/AuthContext";
-import { BASE_BACKEND_URL } from "@/services/baseUrl";
+import { api } from "@/services/api";
 import { Session } from "@/types/session";
 import { formatDateTime, timeAgo } from "@/utils/dateTime";
 import { ColumnDef } from "@tanstack/react-table";
-import { useMemo } from "react";
-import useFetch from "react-fetch-hook";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 interface SessionsWithActions extends Session {
@@ -16,16 +14,18 @@ interface SessionsWithActions extends Session {
 }
 
 export const SessionsList = () => {
-  const { user } = useAuth();
   const navigate = useNavigate();
+  const [sessions, setSessions] = useState<Session[] | undefined>();
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
 
-  const { data, isLoading, error } = useFetch(`${BASE_BACKEND_URL}/sessions`, {
-    headers: {
-      Authorization: `Bearer ${user?.token || ""}`,
-    },
-  });
-
-  const sessions = data as Session[] | undefined;
+  useEffect(() => {
+    api
+      .get<Session[]>("/sessions")
+      .then((res) => setSessions(res.data))
+      .catch((e) => setError(e))
+      .finally(() => setIsLoading(false));
+  }, []);
 
   const sessionColumns: ColumnDef<SessionsWithActions>[] = [
     {
