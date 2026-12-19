@@ -1,14 +1,19 @@
 from flask import request
 from flask_socketio import SocketIO
 
+from config import REDIS_URL
 from project.controllers.session_socket_controller import SessionSocketController
 
-socketio = SocketIO(cors_allowed_origins="*", max_http_buffer_size=1_000_000)
+# Options go to init_app, not here: given a message_queue, the constructor builds
+# a server at once, and init_app would then replace it, dropping every handler
+# registered below.
+socketio = SocketIO()
 Sessions = SessionSocketController()
 
 
 def init_websocket(app):
-    socketio.init_app(app)
+    # The message queue lets the scorer worker emit to rooms held by this process.
+    socketio.init_app(app, cors_allowed_origins="*", max_http_buffer_size=2_000_000, message_queue=REDIS_URL)
     return socketio
 
 
@@ -18,12 +23,12 @@ def _session_id(data):
 
 @socketio.on("disconnect")
 def handle_disconnect(*_):
-    Sessions.user_disconnect(request.sid)
+    Sessions.disconnect(request.sid)
 
 
 @socketio.on("startSession")
 def on_start_session(data):
-    """Pose camera (the signed-in user's device) opens the live session."""
+    """The archer's device (the viewer) opens the live session."""
     Sessions.start_session(request.sid, _session_id(data), (data or {}).get("token"))
 
 
@@ -35,7 +40,7 @@ def on_join_session(data):
 
 @socketio.on("leaveSession")
 def on_leave_session(data):
-    Sessions.user_leave_session(request.sid, _session_id(data))
+    Sessions.leave_session(request.sid, _session_id(data))
 
 
 @socketio.on("sessionEnd")
@@ -45,28 +50,21 @@ def on_session_end(data):
 
 @socketio.on("signal")
 def on_signal(data):
-    """Relay WebRTC offer/answer/ICE candidates to the other device."""
+    """Relay WebRTC offer/answer/ICE candidates (live preview) to the other device."""
     Sessions.relay_signal(request.sid, _session_id(data), (data or {}).get("payload"))
 
 
-@socketio.on("recordingStarted")
-def on_recording_started(data):
-    Sessions.start_recording(request.sid, _session_id(data))
+@socketio.on("startEnd")
+def on_start_end(data):
+    Sessions.start_end(request.sid, _session_id(data))
 
 
-@socketio.on("recordingStopped")
-def on_recording_stopped(data):
-    Sessions.stop_recording(request.sid, _session_id(data))
+@socketio.on("stopEnd")
+def on_stop_end(data):
+    Sessions.stop_end(request.sid, _session_id(data))
 
 
-@socketio.on("targetVideoUploadProgress")
-def on_target_upload_progress(data):
-    Sessions.update_target_upload_progress(request.sid, _session_id(data), (data or {}).get("uploadingStatus"))
-
-
-@socketio.on("targetVideoUploadDone")
-def on_target_upload_done(data):
+@socketio.on("targetFrame")
+def on_target_frame(data):
     data = data or {}
-    Sessions.target_upload_completed(
-        request.sid, _session_id(data), data.get("roundId"), data.get("recordingStartTimestamp")
-    )
+    return Sessions.target_frame(request.sid, _session_id(data), data.get("frame"))

@@ -1,4 +1,4 @@
-# Non-secret settings shared by backend and celery.
+# Non-secret settings shared by backend and scorer.
 # Secrets (JWT key, MongoDB and RustFS credentials) live in sealed-secret.yaml.
 apiVersion: v1
 kind: ConfigMap
@@ -14,4 +14,3 @@ data:
   # Browsers reach the bucket through the ingress (/archery-media -> rustfs).
   S3_PUBLIC_ENDPOINT: https://archery.jeammm.com
   S3_BUCKET: archery-media
-  WORK_DIR: /work

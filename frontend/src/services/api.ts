@@ -40,16 +40,3 @@ export const apiErrorMessage = (error: unknown, fallback = "Something went wrong
   }
   return error instanceof Error ? error.message : fallback;
 };
-
-/** Upload a recording straight to object storage with a presigned PUT URL. */
-export const uploadToPresignedUrl = (
-  url: string,
-  blob: Blob,
-  onProgress?: (percent: number) => void,
-) =>
-  axios.put(url, blob, {
-    headers: { "Content-Type": blob.type || "video/webm" },
-    onUploadProgress: (event) => {
-      if (event.total && onProgress) onProgress(Math.round((event.loaded * 100) / event.total));
-    },
-  });

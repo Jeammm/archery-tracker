@@ -1,105 +1,62 @@
 import { useMemo } from "react";
 import { Crosshair } from "lucide-react";
-import { Hit, Session } from "@/types/session";
-import { formatTTS } from "@/utils/formatScore";
-import DEFAULE_IMAGE from "/placeholder-image.jpg";
-import MockPosture from "@/assets/mock/mock_posture.png";
-import MockTarget from "@/assets/mock/mock_target.png";
-import { SkeletonFeature } from "./SkeletonFeature";
-import { TargetImageWithShotOverlay } from "./TargetImageWithShotOverlay";
+import { Face, Session } from "@/types/session";
+import { grouping } from "@/utils/scoring";
+import { FaceDiagram } from "../target/FaceDiagram";
+import { EmptyState } from "../common/EmptyState";
 
-interface SessionSummaryProps {
-  sessionData: Session;
-}
+const describeOffset = (x: number, y: number, ringWidth: number) => {
+  const distance = Math.hypot(x, y);
+  if (distance < ringWidth / 4) return "centred";
+  const vertical = Math.abs(y) >= ringWidth / 4 ? (y > 0 ? "high" : "low") : "";
+  const horizontal = Math.abs(x) >= ringWidth / 4 ? (x > 0 ? "right" : "left") : "";
+  return `${distance.toFixed(1)} cm ${[vertical, horizontal].filter(Boolean).join(" and ")}`;
+};
 
-/** Summary tab: average posture and the grouping of every shot on one target. */
-export const SessionSummary = ({ sessionData }: SessionSummaryProps) => {
-  const { round_result, features } = sessionData;
+/** Grouping tab: every arrow of the session on one face, with where the group sits. */
+export const SessionSummary = ({ sessionData, face }: { sessionData: Session; face: Face }) => {
+  const shots = useMemo(() => sessionData.round_result.flatMap((round) => round.shots), [sessionData.round_result]);
+  const group = grouping(shots);
 
-  const isNoScoreAtAll = useMemo(() => round_result.filter((round) => round.score?.length !== 0).length === 0, [round_result]);
-
-  const allHits = useMemo(() => {
-    const hits: Hit[] = [];
-    round_result.forEach((round) => round.score?.forEach((hit) => hits.push(hit)));
-    return hits;
-  }, [round_result]);
-
-  const targetImageDemo = useMemo(() => {
-    if (!Array.isArray(round_result)) return DEFAULE_IMAGE;
-    for (const item of round_result) {
-      if (item?.score?.[0]?.target_image_url) return item.score[0].target_image_url;
-    }
-    return isNoScoreAtAll ? MockTarget : DEFAULE_IMAGE;
-  }, [isNoScoreAtAll, round_result]);
-
-  const poseImageDemo = useMemo(() => {
-    if (!Array.isArray(round_result)) return MockPosture;
-    for (const item of round_result) {
-      if (item?.score?.[0]?.pose_image_url) return item.score[0].pose_image_url;
-    }
-    return isNoScoreAtAll ? MockPosture : DEFAULE_IMAGE;
-  }, [isNoScoreAtAll, round_result]);
+  if (!group) {
+    return (
+      <div className="surface">
+        <EmptyState icon={Crosshair} title="No arrows yet" description="Shoot an end to see your grouping here." />
+      </div>
+    );
+  }
 
   const metrics = [
-    { label: "Total score", value: sessionData.total_score ?? 0 },
-    {
-      label: "Avg per arrow",
-      value:
-        sessionData.total_score && sessionData.maximum_score
-          ? ((sessionData.total_score / sessionData.maximum_score) * 10).toFixed(2)
-          : 0,
-    },
-    { label: "Accuracy", value: `${sessionData.accuracy ? (sessionData.accuracy * 100).toFixed(1) : 0}%` },
-    { label: "Avg TTS", value: formatTTS(sessionData.average_tts) },
-    { label: "Training time", value: `${(sessionData.total_session_time / 60).toFixed(1)} min` },
+    { label: "Total score", value: sessionData.total_score },
+    { label: "Avg per arrow", value: (sessionData.total_score / shots.length).toFixed(2) },
+    { label: "10s and Xs", value: `${sessionData.ten_count} · ${sessionData.x_count}X` },
+    { label: "Group centre", value: describeOffset(group.cx, group.cy, face.ring_width_cm) },
+    { label: "Group spread", value: `${group.spread.toFixed(1)} cm` },
+    { label: "Arrows", value: shots.length },
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-      <div className="surface relative flex flex-col overflow-hidden">
-        {isNoScoreAtAll && <NoShotBlurOverlay />}
-        <div className="border-b border-border/60 px-5 py-4">
-          <h3 className="font-semibold">Average aiming posture</h3>
-          <p className="text-sm text-muted-foreground">Mean joint angles across all shots</p>
-        </div>
-        <div className="flex flex-col gap-4 p-4">
-          <div className="overflow-hidden rounded-xl bg-black">
-            <img src={poseImageDemo} alt="Average posture" className="aspect-[4/3] h-auto w-full object-cover" />
-          </div>
-          <SkeletonFeature features={features} />
-        </div>
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,520px)_1fr]">
+      <div className="surface p-4">
+        <FaceDiagram face={face} shots={shots} arrowDiameterMm={sessionData.arrow_diameter_mm} groupCenter={{ x: group.cx, y: group.cy }} />
       </div>
-
-      <div className="surface relative flex flex-col overflow-hidden">
-        {isNoScoreAtAll && <NoShotBlurOverlay />}
-        <div className="border-b border-border/60 px-5 py-4">
+      <div className="flex flex-col gap-4">
+        <div>
           <h3 className="font-semibold">Shot grouping</h3>
-          <p className="text-sm text-muted-foreground">All {allHits.length} shots on one target</p>
+          <p className="text-sm text-muted-foreground">
+            All {shots.length} arrows on one face. The purple cross is the centre of the group; the spread is the average distance
+            of an arrow from it.
+          </p>
         </div>
-        <div className="flex flex-col gap-4 p-4">
-          <TargetImageWithShotOverlay targetImage={targetImageDemo} hits={allHits} />
-          <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {metrics.map(({ label, value }) => (
-              <div key={label} className="rounded-xl bg-muted/60 px-3 py-2.5">
-                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</dt>
-                <dd className="mt-0.5 text-lg font-semibold tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
+        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {metrics.map(({ label, value }) => (
+            <div key={label} className="rounded-xl bg-muted/60 px-3 py-2.5">
+              <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</dt>
+              <dd className="mt-0.5 text-lg font-semibold tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
     </div>
   );
 };
-
-const NoShotBlurOverlay = () => (
-  <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-background/70 p-6 text-center backdrop-blur-xl">
-    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-      <Crosshair size={20} />
-    </span>
-    <p className="text-lg font-semibold">No shots detected yet</p>
-    <p className="max-w-xs text-sm text-muted-foreground">
-      Record a round and land a few arrows on the target to see your posture and grouping summary.
-    </p>
-  </div>
-);

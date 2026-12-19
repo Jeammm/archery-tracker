@@ -1,8 +1,7 @@
 import { Link } from "react-router-dom";
 import { format } from "date-fns";
-import { ArrowUpRight, Crosshair, Layers, Radio, Timer } from "lucide-react";
+import { ArrowUpRight, Crosshair, Layers, Radio } from "lucide-react";
 import { Session } from "@/types/session";
-import { useTimeElapsed } from "@/hooks/useTimeElapsed";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { EmptyState } from "../common/EmptyState";
@@ -26,10 +25,7 @@ const CardTop = ({ session }: { session: Session }) => (
 );
 
 export const SessionCard = ({ sessionData }: SessionCardProps) => {
-  const { _id, processing_status, session_status, start_process_at, total_score, maximum_score, accuracy, round_result } =
-    sessionData;
-
-  const { elapsedTime, timeReady } = useTimeElapsed({ startDatetime: start_process_at });
+  const { _id, session_status, total_score, maximum_score, accuracy, round_result, shot_count } = sessionData;
 
   if (session_status === "STARTED") {
     return (
@@ -37,7 +33,7 @@ export const SessionCard = ({ sessionData }: SessionCardProps) => {
         <CardTop session={sessionData} />
         <div className="flex flex-1 flex-col items-start justify-end gap-3 pt-6">
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Radio size={16} className="text-destructive" /> Session in progress
+            <Radio size={16} className="text-destructive" /> Session in progress · {total_score} pts
           </p>
           <div className="flex w-full flex-wrap gap-2">
             <Button asChild size="sm">
@@ -53,42 +49,31 @@ export const SessionCard = ({ sessionData }: SessionCardProps) => {
   }
 
   const pct = Math.round((accuracy || 0) * 100);
-  const shots = round_result?.reduce((sum, round) => sum + (round.score?.length ?? 0), 0) ?? 0;
 
   return (
     <Link to={`/sessions/${_id}`} className={`${CARD} hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md`}>
       <CardTop session={sessionData} />
-
-      {session_status === "ENDED" && processing_status === "PROCESSING" ? (
-        <div className="flex flex-1 flex-col justify-end gap-2 pt-6">
-          <Skeleton className="h-8 w-24 bg-muted" />
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Timer size={14} /> Analyzing{timeReady ? ` · ${elapsedTime}` : "…"}
+      <div className="flex flex-1 flex-col justify-end pt-6">
+        <div className="flex items-end justify-between">
+          <p className="text-3xl font-semibold tabular-nums tracking-tight">
+            {total_score}
+            <span className="text-base font-normal text-muted-foreground">/{maximum_score}</span>
           </p>
+          <ArrowUpRight size={18} className="text-muted-foreground transition-colors group-hover:text-primary" />
         </div>
-      ) : (
-        <div className="flex flex-1 flex-col justify-end pt-6">
-          <div className="flex items-end justify-between">
-            <p className="text-3xl font-semibold tabular-nums tracking-tight">
-              {total_score ?? 0}
-              <span className="text-base font-normal text-muted-foreground">/{maximum_score ?? 0}</span>
-            </p>
-            <ArrowUpRight size={18} className="text-muted-foreground transition-colors group-hover:text-primary" />
-          </div>
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(pct, 100)}%` }} />
-          </div>
-          <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1">
-              <Crosshair size={14} /> {pct}%
-            </span>
-            <span className="flex items-center gap-1">
-              <Layers size={14} /> {round_result?.length ?? 0} rounds
-            </span>
-            <span className="tabular-nums">{shots} shots</span>
-          </div>
+        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+          <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(pct, 100)}%` }} />
         </div>
-      )}
+        <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1">
+            <Crosshair size={14} /> {pct}%
+          </span>
+          <span className="flex items-center gap-1">
+            <Layers size={14} /> {round_result.length} ends
+          </span>
+          <span className="tabular-nums">{shot_count} arrows</span>
+        </div>
+      </div>
     </Link>
   );
 };
@@ -127,7 +112,7 @@ export const CardStartNow = () => (
   <EmptyState
     icon={Crosshair}
     title="Start your first session"
-    description="Set up your posture camera, connect your phone to the target and record your first round. Your scores and form analysis will show up here."
+    description="Pick your target face, put your phone near the target and shoot. Every arrow is scored as it lands and shows up here."
     action={
       <Button asChild size="lg">
         <Link to="/trainingSession">

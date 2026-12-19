@@ -40,9 +40,9 @@ services:
     environment: *backend-env
     depends_on: [mongodb, rustfs, redis]
 
-  celery:
+  scorer:
     build: ./backend
-    command: ["celery", "-A", "run.celery", "worker", "--loglevel=info", "--concurrency=2"]
+    command: ["python", "-m", "project.scoring.worker"]
     environment: *backend-env
     depends_on: [mongodb, rustfs, redis]
 

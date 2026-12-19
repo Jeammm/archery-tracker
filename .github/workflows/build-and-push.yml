@@ -76,7 +76,7 @@ jobs:
           owner=$(echo "$REGISTRY_OWNER" | tr '[:upper:]' '[:lower:]')
           tag=${GITHUB_SHA::7}
           sed -i -E "s#image: ghcr.io/[^/]+/archery-(backend|frontend):[^\"' ]+#image: ghcr.io/${owner}/archery-\1:${tag}#" \
-            k8s/backend.yaml k8s/celery.yaml k8s/frontend.yaml
+            k8s/backend.yaml k8s/scorer.yaml k8s/frontend.yaml
           git diff --stat
 
       - name: Commit and push

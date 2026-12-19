@@ -57,7 +57,7 @@ export const Dashboard = () => {
   const sessionsData = useMemo(
     () =>
       sessions
-        .filter((session) => session.maximum_score !== 0)
+        .filter((session) => session.shot_count > 0)
         .slice(0, CHART_POINTS)
         .map((session) => ({
           date: `${format(session.created_at, "d MMM")}\n${format(session.created_at, "HH:mm")}`,

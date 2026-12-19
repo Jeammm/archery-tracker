@@ -4,14 +4,13 @@ import {
   BarChart3,
   Camera,
   Crosshair,
-  Hand,
+  Footprints,
   ListChecks,
   PencilRuler,
-  PersonStanding,
   QrCode,
   Sparkles,
   Target,
-  Video,
+  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/layout/Logo";
@@ -20,42 +19,39 @@ import { useAuth } from "@/context/AuthContext";
 import KU from "@/assets/ku-logo.png";
 import OpenCV from "@/assets/opencv-logo.png";
 import TargetScoring from "@/assets/scoring_banner.png";
-import PostureTracking from "@/assets/posture_banner.png";
-import PostureTrackingDark from "@/assets/posture_banner_inverse.png";
 import Stat from "@/assets/stat_banner.png";
 import StatLight from "@/assets/stat_banner_light.png";
 
 const STEPS = [
   {
     icon: QrCode,
-    title: "Set up two cameras",
+    title: "Point a phone at the target",
     description:
-      "Your laptop or tablet films your posture. Scan the QR code with your phone and point it at the target — no extra hardware.",
+      "Pick your target face, scan the QR code with a phone and stand it near the target. No photos of the face, no calibration.",
   },
   {
-    icon: Hand,
-    title: "Record rounds hands-free",
+    icon: Zap,
+    title: "Shoot: arrows score live",
     description:
-      "Raise your right hand to start a round and your left hand to stop it. Keep shooting; every round uploads in the background.",
+      "Each arrow is found and scored a second or so after it lands, line cutters included, straight onto your scoreboard.",
   },
   {
     icon: Sparkles,
-    title: "Get scores and form feedback",
-    description:
-      "Each arrow is detected and scored automatically, and your joint angles are measured at the moment of release.",
+    title: "Review ends and grouping",
+    description: "Every end on the face, your running total, tens and Xs, and where your group sits.",
   },
 ];
 
 const FEATURES = [
   {
     icon: ListChecks,
-    title: "Shot-by-shot timeline",
-    description: "Every arrow with its score, time-to-shoot, posture snapshot and target image.",
+    title: "A real scorecard",
+    description: "Ends listed highest arrow first, with end totals, running total, 10s and Xs.",
   },
   {
-    icon: Video,
-    title: "Synced video replay",
-    description: "Posture and target videos play side by side. Jump straight to any shot.",
+    icon: Footprints,
+    title: "Ends close themselves",
+    description: "Walk up to the target and the end is finished for you. Start the next with one tap.",
   },
   {
     icon: BarChart3,
@@ -65,12 +61,12 @@ const FEATURES = [
   {
     icon: PencilRuler,
     title: "Manual corrections",
-    description: "Missed a detection? Add, move or remove shots directly on the frame.",
+    description: "Missed a detection? Add, move or remove an arrow right on the face.",
   },
   {
     icon: Crosshair,
-    title: "Custom target faces",
-    description: "Upload your own target and mark the bullseye and rings for accurate scoring.",
+    title: "Standard faces built in",
+    description: "WA 122, 80, 60 and 40 cm and the 80 cm 6-ring face, found automatically by their rings.",
   },
   {
     icon: Camera,
@@ -106,8 +102,8 @@ export const Home = () => {
               <span className="text-gradient">scored and analyzed.</span>
             </h1>
             <p className="mt-6 max-w-xl text-base text-muted-foreground md:text-lg">
-              Point one camera at yourself and your phone at the target. Archery Tracker records each round, scores every
-              shot and measures your form, so you can see exactly what changed between a 7 and a 10.
+              Point your phone at the target and shoot. Archery Tracker scores every arrow as it lands, keeps your
+              scorecard and shows where your group sits, end after end.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <Button asChild size="lg" className="h-12">
@@ -124,10 +120,10 @@ export const Home = () => {
                 <Crosshair size={16} className="text-primary" /> Automatic scoring
               </span>
               <span className="flex items-center gap-2">
-                <PersonStanding size={16} className="text-primary" /> Posture analysis
+                <Zap size={16} className="text-primary" /> Realtime
               </span>
               <span className="flex items-center gap-2">
-                <Video size={16} className="text-primary" /> Video replay
+                <Target size={16} className="text-primary" /> Grouping
               </span>
             </div>
           </div>
@@ -195,7 +191,7 @@ export const Home = () => {
             <p className="eyebrow">Features</p>
             <h2 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Everything a coach would notice</h2>
             <p className="mt-3 text-muted-foreground">
-              Built on OpenCV and pose estimation, tuned for recurve and compound target archery.
+              Computer vision tuned for recurve and compound target archery.
             </p>
           </div>
 
@@ -209,22 +205,22 @@ export const Home = () => {
                   <Crosshair size={18} className="text-primary" /> Automatic target scoring
                 </h3>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  The target camera spots each new arrow, locates it relative to the bullseye and assigns the ring score.
+                  The target camera finds the face by its coloured rings, spots each new arrow where it enters and assigns the
+                  ring score, giving line cutters the higher ring.
                 </p>
               </div>
             </div>
             <div className="surface overflow-hidden">
-              <div className="aspect-[16/9] overflow-hidden border-b border-border/60 bg-card">
-                <img src={PostureTracking} alt="Posture tracking" className="h-full w-full object-contain dark:hidden" />
-                <img src={PostureTrackingDark} alt="Posture tracking" className="hidden h-full w-full object-contain dark:block" />
+              <div className="flex aspect-[16/9] items-center justify-center border-b border-border/60 bg-card">
+                <Zap size={56} className="text-primary" />
               </div>
               <div className="p-6">
                 <h3 className="flex items-center gap-2 text-lg font-semibold">
-                  <PersonStanding size={18} className="text-primary" /> Posture analysis
+                  <Zap size={18} className="text-primary" /> Live scoreboard
                 </h3>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  Spine, shoulder, elbow, wrist, hip and knee angles are captured at every release so you can keep your form
-                  consistent.
+                  Arrows appear on the face on your device while you are still at the shooting line. Nothing to upload, nothing to
+                  wait for.
                 </p>
               </div>
             </div>
@@ -248,7 +244,7 @@ export const Home = () => {
           <div className="surface bg-glow relative overflow-hidden px-6 py-12 text-center md:px-12 md:py-16">
             <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">Ready to step up to the line?</h2>
             <p className="mx-auto mt-3 max-w-xl text-muted-foreground">
-              Sign in with Google, set up your cameras and record your first round in a couple of minutes.
+              Sign in with Google, point your phone at the target and shoot your first end in a couple of minutes.
             </p>
             <Button asChild size="lg" className="mt-8 h-12">
               <Link to={startHref}>

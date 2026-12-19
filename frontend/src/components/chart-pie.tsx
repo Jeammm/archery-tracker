@@ -14,7 +14,7 @@ export interface ChartPieProps {
   className?: string;
 }
 
-/** Donut of points per round, with the session total in the middle. */
+/** Donut of points per end, with the session total in the middle. */
 export function ChartPie({ title, description, dataKey, nameKey, totalLable, round_result, className }: ChartPieProps) {
   const { roundData, config } = useMemo(() => {
     const config: ChartConfig = {};
@@ -22,7 +22,7 @@ export function ChartPie({ title, description, dataKey, nameKey, totalLable, rou
       .map((round, index) => ({ round, index }))
       .filter(({ round }) => round.total_score && round.total_score > 0)
       .map(({ round, index }, i) => {
-        config[round._id] = { label: `Round ${index + 1}`, color: `hsl(var(--chart-${(i % 5) + 1}))` };
+        config[round._id] = { label: `End ${index + 1}`, color: `hsl(var(--chart-${(i % 5) + 1}))` };
         return { round: round._id, score: round.total_score ?? 0, fill: `var(--color-${round._id})` };
       });
     return { roundData, config };

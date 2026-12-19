@@ -3,13 +3,11 @@ flask-cors==6.*
 flask-socketio==5.*
 gunicorn==23.*
 eventlet==0.40.*
-celery[redis]==5.5.*
+redis==5.*
 pymongo==4.*
 boto3==1.*
 google-auth==2.*
 requests==2.*
 PyJWT==2.*
-# mediapipe 0.10.30+ dropped the mp.solutions API used by core/pose_estimation.
-mediapipe==0.10.21
-opencv-contrib-python-headless==4.10.0.84
+opencv-python-headless==4.10.0.84
 numpy<2

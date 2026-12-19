@@ -1,23 +1,14 @@
 import { ReactNode, useEffect, useState } from "react";
-import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Footprints, Play, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/context/AuthContext";
 import { cn } from "@/lib/utils";
 import { SetStateActionType } from "@/types/constant";
-import { CountDownComponent } from "@/components/countdown/CountDownOverlay";
 
-import AllowCameraPC from "@/assets/tutorial/allow_camera_pc.png";
 import AllowCameraIOS from "@/assets/tutorial/allow_camera_ios.jpg";
 import ScanWithMobile from "@/assets/tutorial/scan_with_mobile.png";
 import PlaceMobileInPlace from "@/assets/tutorial/place_mobile_in_place.png";
-import StandInPlace from "@/assets/tutorial/stand_in_place.png";
-import RaiseToStart from "@/assets/tutorial/raise_to_start.png";
-import RaiseToStop from "@/assets/tutorial/raise_to_stop.png";
-import RecordingStart from "@/assets/tutorial/recording_start.png";
-import RecordingStop from "@/assets/tutorial/recording_stop.png";
-import EndButton from "@/assets/tutorial/end_button.png";
-import ResultExample from "@/assets/tutorial/result_example.png";
 
 interface RoundTutorialModalProps {
   isTutorialManualOpen: boolean;
@@ -28,111 +19,54 @@ const Shot = ({ src, alt, className }: { src: string; alt: string; className?: s
   <img src={src} alt={alt} className={cn("h-full w-full min-w-0 object-contain", className)} />
 );
 
-const Arrow = () => (
-  <span className="flex shrink-0 items-center justify-center text-primary">
-    <ArrowRight size={28} />
-  </span>
+const IconPanel = ({ icon, lines }: { icon: ReactNode; lines: string[] }) => (
+  <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
+    <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 text-primary">{icon}</span>
+    <ul className="space-y-1 text-sm text-muted-foreground">
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  </div>
 );
-
-const Caption = ({ children }: { children: ReactNode }) => <p className="mt-2 text-center text-xs text-muted-foreground">{children}</p>;
 
 const STEPS: { title: string; description: string; media: ReactNode }[] = [
   {
-    title: "Allow camera access",
-    description: "Archery Tracker uses your device cameras to record your training. Accept the browser's camera prompt on both devices.",
+    title: "Connect your phone as the target camera",
+    description: "Scan the QR code with your phone and allow camera access. The phone streams the target to the scorer.",
     media: (
       <div className="grid h-full grid-cols-2 gap-3">
-        <Shot src={AllowCameraPC} alt="Allow camera on desktop" />
-        <Shot src={AllowCameraIOS} alt="Allow camera on iOS" />
+        <Shot src={ScanWithMobile} alt="Scan the QR code with a phone" />
+        <Shot src={AllowCameraIOS} alt="Allow camera access on the phone" />
       </div>
     ),
   },
   {
-    title: "Connect your phone as the target camera",
-    description: "Scan the QR code with your phone. It becomes the second camera that watches the target.",
-    media: <Shot src={ScanWithMobile} alt="Scan QR code with mobile" />,
+    title: "Mount it near the target",
+    description:
+      "Put the phone on a stand near the target, out of the line of fire, with the whole face in view. When the rings show in green on the phone, the scorer has found the face.",
+    media: <Shot src={PlaceMobileInPlace} alt="Phone on a stand facing the target" />,
   },
   {
-    title: "Mount your phone facing the target",
-    description: "Fix the phone firmly so the whole target face is clearly in view and the image doesn't move between shots.",
-    media: <Shot src={PlaceMobileInPlace} alt="Place phone facing the target" />,
-  },
-  {
-    title: "Take your position",
-    description: "Stand at the shooting line where the posture camera can see your whole body.",
-    media: <Shot src={StandInPlace} alt="Stand in position" />,
-  },
-  {
-    title: "Raise your right hand to start",
-    description: "Raise your right hand above your head. After a 5-second countdown the round starts recording — start shooting.",
+    title: "Start an end and shoot",
+    description: "Press “Start end” on this device. Each arrow is scored a second or so after it lands and appears on the scoreboard.",
     media: (
-      <div className="flex h-full items-center gap-3">
-        <div className="h-full flex-1">
-          <Shot src={RaiseToStart} alt="Raise right hand to start" />
-        </div>
-        <Arrow />
-        <div className="flex flex-1 flex-col gap-3">
-          <div>
-            <div className="overflow-hidden rounded-xl">
-              <CountDownComponent className="h-28 w-full" />
-            </div>
-            <Caption>Wait for the countdown</Caption>
-          </div>
-          <div>
-            <Shot src={RecordingStart} alt="Recording started" className="max-h-28 rounded-xl" />
-            <Caption>The round is recording</Caption>
-          </div>
-        </div>
-      </div>
+      <IconPanel
+        icon={<Play size={28} />}
+        lines={["Arrows already in the target are ignored.", "Missed or misplaced one? Fix it from the session's Ends tab."]}
+      />
     ),
   },
   {
-    title: "Raise your left hand to stop",
-    description: "Raise your left hand above your head to stop recording, then go collect your arrows while the round uploads.",
-    media: (
-      <div className="flex h-full items-center gap-3">
-        <div className="h-full flex-1">
-          <Shot src={RaiseToStop} alt="Raise left hand to stop" />
-        </div>
-        <Arrow />
-        <div className="flex-1">
-          <Shot src={RecordingStop} alt="Recording stopped" className="rounded-xl" />
-          <Caption>The round is being uploaded and analyzed</Caption>
-        </div>
-      </div>
-    ),
-  },
-  {
-    title: "Repeat for every round",
-    description: "Right hand to start, left hand to stop. Record as many rounds as you like.",
-    media: (
-      <div className="grid h-full grid-rows-2 gap-3">
-        {[
-          { pose: RaiseToStart, status: RecordingStart, label: "start" },
-          { pose: RaiseToStop, status: RecordingStop, label: "stop" },
-        ].map(({ pose, status, label }) => (
-          <div key={label} className="flex min-h-0 items-center gap-3">
-            <div className="h-full flex-1">
-              <Shot src={pose} alt={`Raise hand to ${label}`} />
-            </div>
-            <Arrow />
-            <div className="h-full flex-1">
-              <Shot src={status} alt={`Recording ${label}`} />
-            </div>
-          </div>
-        ))}
-      </div>
-    ),
+    title: "Walk up to the target",
+    description:
+      "The end finishes by itself when someone stands in front of the target, or press “Finish end”. Pull your arrows and start the next one.",
+    media: <IconPanel icon={<Footprints size={28} />} lines={["Your scorecard updates after every end."]} />,
   },
   {
     title: "End the session",
-    description: "Done for today? Press “End session” to open your results. Analysis can take a few minutes to finish.",
-    media: (
-      <div className="grid h-full grid-cols-2 gap-3">
-        <Shot src={EndButton} alt="End session button" />
-        <Shot src={ResultExample} alt="Example results" />
-      </div>
-    ),
+    description: "Done for today? Press “End session” to see your scorecard, every end and your grouping.",
+    media: <IconPanel icon={<Target size={28} />} lines={["Results are ready right away: there's nothing to upload or process."]} />,
   },
 ];
 

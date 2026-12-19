@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scorer
+spec:
+  # Per-session scoring state is in memory: one replica.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: scorer
+  template:
+    metadata:
+      labels:
+        app: scorer
+    spec:
+      containers:
+        - name: scorer
+          image: ghcr.io/jeammm/archery-backend:5494cf2
+          command: ["python", "-m", "project.scoring.worker"]
+          envFrom:
+            - configMapRef: { name: archery-config }
+            - secretRef: { name: archery-secrets }
+          resources:
+            requests:
+              # ~3 frames/s per live session, about 30 ms of CPU each.
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              memory: 1Gi

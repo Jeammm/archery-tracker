@@ -25,7 +25,7 @@ spec:
       containers:
         - name: redis
           image: redis:7.4-alpine
-          args: ["--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+          args: ["--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "volatile-lru"]
           ports:
             - containerPort: 6379
           readinessProbe:

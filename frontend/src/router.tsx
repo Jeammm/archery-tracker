@@ -14,13 +14,10 @@ import { NavBar } from "./components/header/NavBar";
 import { SessionDetail } from "./pages/stats/SessionDetail";
 import { SessionsList } from "./pages/stats/SessionsList";
 
-import { TargetModelSelect } from "./pages/trainingSession/TargetModelSelect";
-import { SessionInitiate } from "./pages/trainingSession/SessionInitiate";
+import { FaceSelect } from "./pages/trainingSession/FaceSelect";
+import { LiveSession } from "./pages/trainingSession/LiveSession";
 import { JoinSession } from "./pages/trainingSession/JoinSession";
 import { Profile } from "./pages/profile/Profile";
-import { ModelCreate } from "./pages/models/ModelCreate";
-import { ModelDetail } from "./pages/models/ModelDetail";
-import { ModelEdit } from "./pages/models/ModelEdit";
 import { NotFound } from "./pages/NotFound";
 
 function RequireAuth() {
@@ -60,19 +57,12 @@ const router = createBrowserRouter(
         </Route>
 
         <Route path="/trainingSession">
-          <Route path="" element={<TargetModelSelect />} />
-          <Route path="live/:sessionId" element={<SessionInitiate />} />
+          <Route path="" element={<FaceSelect />} />
+          <Route path="live/:sessionId" element={<LiveSession />} />
         </Route>
 
         <Route path="/profile" element={<Profile />} />
 
-        <Route path="/models">
-          <Route path="create" element={<ModelCreate />} />
-          <Route path=":modelName">
-            <Route path="" element={<ModelDetail />} />
-            <Route path="edit" element={<ModelEdit />} />
-          </Route>
-        </Route>
       </Route>
       <Route path="*" element={<NotFound />} />
     </>

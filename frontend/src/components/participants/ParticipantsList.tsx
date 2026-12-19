@@ -1,18 +1,14 @@
-import { Camera, Smartphone } from "lucide-react";
+import { Monitor, Smartphone } from "lucide-react";
 import { cn } from "@/lib/utils";
-
-interface ParticipantsListProps {
-  participantDevices: { users: Record<string, string> };
-  className?: string;
-}
+import { Participants } from "@/hooks/useLiveSession";
 
 const ROLES = [
-  { role: "pose_camera", label: "Posture camera", icon: Camera },
+  { role: "viewer", label: "This device", icon: Monitor },
   { role: "target_camera", label: "Target camera", icon: Smartphone },
 ];
 
-export const ParticipantsList = ({ participantDevices, className }: ParticipantsListProps) => {
-  const roles = Object.values(participantDevices.users);
+export const ParticipantsList = ({ participants, className }: { participants: Participants; className?: string }) => {
+  const roles: string[] = Object.values(participants);
   return (
     <div className={cn("flex flex-wrap gap-2", className)}>
       {ROLES.map(({ role, label, icon: Icon }) => {

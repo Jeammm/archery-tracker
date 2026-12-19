@@ -13,6 +13,5 @@ def init_db(uri, db_name):
     db.accounts.create_index("google_sub", unique=True, sparse=True)
     db.accounts.create_index("email")
     db.sessions.create_index([("user_id", 1), ("created_at", -1)])
-    db.rounds.create_index("session_id")
-    db.models.create_index("model", unique=True)
+    db.rounds.create_index([("session_id", 1), ("status", 1)])
     return db

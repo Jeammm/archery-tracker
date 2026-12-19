@@ -30,15 +30,6 @@ class Config:
     S3_BUCKET = _env("S3_BUCKET", "archery-media")
     S3_REGION = _env("S3_REGION", "us-east-1")
     PRESIGN_GET_TTL = int(_env("PRESIGN_GET_TTL", str(6 * 3600)))
-    PRESIGN_PUT_TTL = int(_env("PRESIGN_PUT_TTL", str(2 * 3600)))
 
-    # Scratch space for the video workers
-    WORK_DIR = _env("WORK_DIR", "/tmp/archery")
-
-    CELERY_CONFIG = {
-        "broker_url": REDIS_URL,
-        "result_backend": REDIS_URL,
-        "task_acks_late": True,
-        "worker_prefetch_multiplier": 1,
-        "result_expires": 24 * 3600,
-    }
+    # Redis carries camera frames to the scorer and its results back to Socket.IO.
+    REDIS_URL = REDIS_URL

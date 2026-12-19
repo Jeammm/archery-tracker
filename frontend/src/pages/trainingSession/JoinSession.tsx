@@ -1,21 +1,32 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Circle, CloudUpload, RefreshCw, Unplug, VideoOff, CheckCircle2 } from "lucide-react";
+import { CheckCircle2, RefreshCw, Unplug, VideoOff } from "lucide-react";
 import { socket } from "@/services/socket";
-import { uploadToPresignedUrl } from "@/services/api";
 import { createCandidateQueue, createPeer, SignalPayload, sendSignal } from "@/services/webrtc";
-import { startRecorder, stopStream } from "@/utils/recorder";
-import { Round } from "@/types/session";
+import { ScorerStatus, Shot } from "@/types/session";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { Logo } from "@/components/layout/Logo";
 import { ParticipantsList } from "@/components/participants/ParticipantsList";
+import { ScoreBadge } from "@/components/stats/ScoreBadge";
+import { Participants } from "@/hooks/useLiveSession";
 
-/** Target camera bitrate: ~30 MB per minute keeps rounds under the 100 MB upload limit. */
-const TARGET_BITRATE = 4_000_000;
+/** Frames sent to the scorer: a few per second is plenty, arrows stay put once they land. */
+const FRAME_INTERVAL_MS = 333;
+const FRAME_MAX_SIDE = 1280;
+const JPEG_QUALITY = 0.8;
+const ACK_TIMEOUT_MS = 5000;
 
 type Status = "connecting" | "ready" | "not_found" | "ended" | "camera_error";
+
+const STATE_LABEL: Record<ScorerStatus["state"], string> = {
+  no_face: "Point the camera at the target face",
+  ready: "Target found",
+  scoring: "Scoring",
+  occluded: "Target blocked",
+};
+
+const stopStream = (stream: MediaStream | null) => stream?.getTracks().forEach((track) => track.stop());
 
 const FullScreenMessage = ({ icon, title, text }: { icon: React.ReactNode; title: string; text: string }) => (
   <div className="bg-glow flex min-h-[100svh] flex-col">
@@ -33,6 +44,7 @@ const FullScreenMessage = ({ icon, title, text }: { icon: React.ReactNode; title
   </div>
 );
 
+/** The phone at the target: streams frames to the scorer and a live preview to the archer. */
 export const JoinSession = () => {
   const [params] = useSearchParams();
   const sessionId = params.get("session") || "";
@@ -41,35 +53,14 @@ export const JoinSession = () => {
   const streamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const candidatesRef = useRef<ReturnType<typeof createCandidateQueue> | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const roundRef = useRef<Round | null>(null);
-  const startedAtRef = useRef(0);
 
   const [status, setStatus] = useState<Status>("connecting");
-  const [isRecording, setIsRecording] = useState(false);
-  const [isLinked, setIsLinked] = useState(false);
-  const [participants, setParticipants] = useState<{ users: Record<string, string> }>({ users: {} });
-  const [uploads, setUploads] = useState<Record<string, number>>({});
+  const [participants, setParticipants] = useState<Participants>({});
+  const [scorer, setScorer] = useState<ScorerStatus | null>(null);
+  const [lastShot, setLastShot] = useState<Shot | null>(null);
+  const [videoSize, setVideoSize] = useState<{ w: number; h: number } | null>(null);
 
-  const upload = useCallback(
-    async (round: Round, blob: Blob, startedAt: number) => {
-      if (!round.target_upload_url) return;
-      const report = (progress: number) => {
-        setUploads((prev) => ({ ...prev, [round._id]: progress }));
-        socket.emit("targetVideoUploadProgress", { sessionId, uploadingStatus: { roundId: round._id, progress } });
-      };
-      report(0);
-      try {
-        await uploadToPresignedUrl(round.target_upload_url, blob, report);
-        socket.emit("targetVideoUploadDone", { sessionId, roundId: round._id, recordingStartTimestamp: startedAt });
-        report(100);
-      } catch {
-        report(-1);
-      }
-    },
-    [sessionId],
-  );
-
+  // Session membership, preview and scorer feedback.
   useEffect(() => {
     if (!sessionId) {
       setStatus("not_found");
@@ -86,9 +77,6 @@ export const JoinSession = () => {
       pcRef.current = pc;
       candidatesRef.current = candidates;
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-      pc.onconnectionstatechange = () => {
-        if (pcRef.current === pc) setIsLinked(pc.connectionState === "connected");
-      };
       await pc.setRemoteDescription({ type: "offer", sdp });
       await candidates.flush();
       const description = await pc.createAnswer();
@@ -100,49 +88,22 @@ export const JoinSession = () => {
       if (payload.type === "offer") await answer(payload.sdp);
       else if (payload.type === "candidate") await candidatesRef.current?.add(payload.candidate);
     };
-    const onParticipants = (data: { users: Record<string, string> }) => {
-      setParticipants(data);
+    const onParticipants = ({ users }: { users: Participants }) => {
+      setParticipants(users);
       setStatus("ready");
     };
-    const onRecordingStarted = ({ round_data }: { round_data: Round }) => {
-      const stream = streamRef.current;
-      if (!stream || recorderRef.current) return;
-      roundRef.current = round_data;
-      recorderRef.current = startRecorder(
-        stream,
-        TARGET_BITRATE,
-        (timestamp) => (startedAtRef.current = timestamp),
-        (blob) => {
-          const round = roundRef.current;
-          roundRef.current = null;
-          if (round) void upload(round, blob, startedAtRef.current);
-        },
-      );
-      setIsRecording(true);
-    };
-    const onRecordingStopped = () => {
-      recorderRef.current?.stop();
-      recorderRef.current = null;
-      setIsRecording(false);
-    };
-    const onDiscard = () => {
-      roundRef.current = null;
-      onRecordingStopped();
-    };
-    const onEnded = () => {
-      onDiscard();
-      setStatus("ended");
-    };
+    const onStatus = (next: ScorerStatus) => setScorer(next);
+    const onShot = ({ shot }: { shot: Shot }) => setLastShot(shot);
+    const onEnded = () => setStatus("ended");
     const onNotFound = () => setStatus("not_found");
-    // Join only with a camera stream, so the pose device's offer can be answered.
+    // Join only with a camera stream, so the viewer's preview offer can be answered.
     const join = () => streamRef.current && socket.emit("joinSession", { sessionId });
 
     socket.on("signal", onSignal);
     socket.on("participant_join", onParticipants);
     socket.on("participant_leave", onParticipants);
-    socket.on("recordingStarted", onRecordingStarted);
-    socket.on("recordingStopped", onRecordingStopped);
-    socket.on("discard_current_round", onDiscard);
+    socket.on("scorerStatus", onStatus);
+    socket.on("shotDetected", onShot);
     socket.on("session_ended", onEnded);
     socket.on("session_not_found", onNotFound);
     socket.on("connect", join);
@@ -167,18 +128,67 @@ export const JoinSession = () => {
       socket.off("signal", onSignal);
       socket.off("participant_join", onParticipants);
       socket.off("participant_leave", onParticipants);
-      socket.off("recordingStarted", onRecordingStarted);
-      socket.off("recordingStopped", onRecordingStopped);
-      socket.off("discard_current_round", onDiscard);
+      socket.off("scorerStatus", onStatus);
+      socket.off("shotDetected", onShot);
       socket.off("session_ended", onEnded);
       socket.off("session_not_found", onNotFound);
       socket.off("connect", join);
       socket.emit("leaveSession", { sessionId });
-      recorderRef.current?.stop();
       pcRef.current?.close();
       stopStream(streamRef.current);
     };
-  }, [sessionId, upload]);
+  }, [sessionId]);
+
+  // Stream frames to the scorer; the next one goes after the server has taken the last.
+  useEffect(() => {
+    if (status !== "ready") return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const canvas = document.createElement("canvas");
+
+    const tick = async () => {
+      const started = performance.now();
+      const video = videoRef.current;
+      if (video && video.readyState >= 2 && video.videoWidth && socket.connected) {
+        const scale = Math.min(1, FRAME_MAX_SIDE / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", JPEG_QUALITY));
+        if (blob && !stopped) {
+          const frame = await blob.arrayBuffer();
+          await socket
+            .timeout(ACK_TIMEOUT_MS)
+            .emitWithAck("targetFrame", { sessionId, frame })
+            .catch(() => undefined);
+        }
+      }
+      if (!stopped) timer = setTimeout(tick, Math.max(0, FRAME_INTERVAL_MS - (performance.now() - started)));
+    };
+    void tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [status, sessionId]);
+
+  // Keep the phone's screen on while it films the target.
+  useEffect(() => {
+    if (status !== "ready" || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    const acquire = () =>
+      navigator.wakeLock
+        .request("screen")
+        .then((l) => (lock = l))
+        .catch(() => undefined);
+    const onVisible = () => document.visibilityState === "visible" && acquire();
+    acquire();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      lock?.release().catch(() => undefined);
+    };
+  }, [status]);
 
   if (status === "camera_error")
     return (
@@ -193,7 +203,7 @@ export const JoinSession = () => {
       <FullScreenMessage
         icon={<Unplug size={36} className="text-muted-foreground" />}
         title="Session not available"
-        text="The session has ended or hasn't started yet. Open the live session on the posture camera first."
+        text="The session has ended or hasn't started yet. Open the live session on your own device first."
       />
     );
   if (status === "ended")
@@ -201,45 +211,76 @@ export const JoinSession = () => {
       <FullScreenMessage
         icon={<CheckCircle2 size={36} className="text-success" />}
         title="Training session ended"
-        text="Nice work! Results appear on the posture device once the videos are analyzed."
+        text="Nice work! Your scores are on your device."
       />
     );
 
-  const pendingUploads = Object.entries(uploads).filter(([, value]) => value < 100);
+  const zones = scorer?.zones;
+  const found = scorer && scorer.state !== "no_face";
 
   return (
     <div className="flex h-[100svh] flex-col bg-black text-white">
-      <video ref={videoRef} autoPlay playsInline muted className="absolute inset-0 h-full w-full object-cover" />
+      <div className="absolute inset-0 flex items-center justify-center">
+        <div
+          className="relative max-h-full max-w-full"
+          style={videoSize ? { aspectRatio: `${videoSize.w} / ${videoSize.h}`, height: "100%" } : { height: "100%", width: "100%" }}
+        >
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            onLoadedMetadata={(e) => setVideoSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+            className="h-full w-full object-contain"
+          />
+          {videoSize && zones && (
+            <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${videoSize.w} ${videoSize.h}`} preserveAspectRatio="none">
+              {Object.entries(zones).map(([name, z]) =>
+                z ? (
+                  <ellipse
+                    key={name}
+                    cx={z.cx * videoSize.w}
+                    cy={z.cy * videoSize.h}
+                    rx={z.rx * videoSize.w}
+                    ry={z.ry * videoSize.h}
+                    transform={`rotate(${z.angle} ${z.cx * videoSize.w} ${z.cy * videoSize.h})`}
+                    fill="none"
+                    stroke="#22c55e"
+                    strokeWidth={Math.max(2, videoSize.w / 400)}
+                    strokeDasharray="8 6"
+                  />
+                ) : null,
+              )}
+            </svg>
+          )}
+        </div>
+      </div>
 
-      {/* Top bar */}
       <div className="relative z-10 flex items-center gap-3 bg-gradient-to-b from-black/80 to-transparent p-4 pb-10">
-        <Link to="/" className="font-semibold">Archery Tracker</Link>
+        <Link to="/" className="font-semibold">
+          Archery Tracker
+        </Link>
         <span
           className={cn(
-            "ml-auto flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold",
-            isRecording ? "bg-destructive" : isLinked ? "bg-success/90" : "bg-white/15 backdrop-blur",
+            "ml-auto rounded-full px-3 py-1 text-xs font-semibold",
+            status === "connecting" ? "bg-white/15" : found ? "bg-success/90" : "bg-chart-2/90",
           )}
         >
-          {isRecording ? <Circle size={8} className="animate-pulse fill-current" /> : null}
-          {isRecording ? "REC" : status === "connecting" ? "Connecting…" : isLinked ? "Linked" : "Waiting"}
+          {status === "connecting" ? "Connecting…" : scorer ? STATE_LABEL[scorer.state] : "Starting the scorer…"}
         </span>
       </div>
 
-      {/* Bottom panel */}
       <div className="relative z-10 mt-auto space-y-3 bg-gradient-to-t from-black/90 to-transparent p-4 pt-12">
-        {pendingUploads.map(([roundId, progress]) => (
-          <div key={roundId} className="rounded-xl bg-white/10 p-3 backdrop-blur">
-            <div className="mb-2 flex items-center gap-2 text-sm">
-              <CloudUpload size={16} />
-              {progress === -1 ? "Upload failed" : `Uploading round… ${progress}%`}
-            </div>
-            <Progress value={progress === -1 ? 100 : progress} className="h-1.5 bg-white/20" />
+        {lastShot && (
+          <div className="flex items-center gap-3 rounded-xl bg-white/10 p-3 backdrop-blur">
+            <ScoreBadge score={lastShot.score} isX={lastShot.is_x} className="h-10 min-w-[2.5rem] text-lg" />
+            <span className="text-sm">Last arrow</span>
           </div>
-        ))}
+        )}
         <p className="text-sm text-white/70">
-          Target camera · keep the whole target face in frame and the phone steady.
+          Target camera · keep the whole face in view and the phone steady. Green rings show what the scorer sees.
         </p>
-        <ParticipantsList participantDevices={participants} className="[&>div]:border-white/20 [&>div]:text-white" />
+        <ParticipantsList participants={participants} className="[&>div]:border-white/20 [&>div]:text-white" />
       </div>
     </div>
   );

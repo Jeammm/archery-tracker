@@ -1,63 +1,82 @@
-import { BodyFeatures, Skeleton } from "./skeleton";
-
-export interface Session {
-  created_at: string;
-  start_process_at?: string;
-  user_id: string;
-  _id: string;
-  model: string;
-  round_result: Round[];
-  session_status: string;
-  processing_status?: string;
-  total_score?: number;
-  maximum_score?: number;
-  accuracy?: number;
-  features?: BodyFeatures;
-  total_session_time: number;
-  average_tts: number;
+/** A built-in target face (GET /api/faces). Sizes are in ring widths unless noted. */
+export interface Face {
+  id: string;
+  name: string;
+  ring_width_cm: number;
+  lowest_ring: number;
+  x_ring: boolean;
+  outer_radius: number;
+  diameter_cm: number;
 }
 
-export interface Hit {
-  frame: number;
-  hit_time?: string;
-  id: number;
-  point: number[];
+export interface Shot {
+  id: string;
+  /** cm from the face centre, + right */
+  x: number;
+  /** cm from the face centre, + up */
+  y: number;
+  /** 0 is a miss */
   score: number;
-  bullseye_relation?: number[];
-  target_image_url?: string;
-  target_clean_image_url?: string;
-  pose_image_url?: string;
-  pose_clean_image_url?: string;
-  skeleton_data?: Skeleton;
-  features?: BodyFeatures;
-  phase?: string;
-  tts: number;
+  is_x: boolean;
+  source: "auto" | "manual";
+  detected_at: string;
+  /** Frame the scorer confirmed the arrow in, and where it is in that frame (px). */
+  image_url?: string | null;
+  image_point?: [number, number] | null;
+  /** The scorer's original guess, kept once the shot was moved by hand. */
+  detected?: { x: number; y: number; score: number };
 }
 
+/** One end. */
 export interface Round {
   _id: string;
-  created_at: string;
   session_id: string;
-  pose_status: string;
-  pose_task_id?: string;
-  capture_task_id?: string;
-  pose_video_url?: string | null;
-  score?: Hit[];
-  target_status: string;
-  capture_status: string;
-  target_task_id?: string;
-  target_video_url?: string | null;
-  target_error_message?: string;
-  pose_error_message?: string;
-  capture_error_message?: string;
-  total_score?: number;
-  maximum_score?: number;
-  accuracy?: number;
-  round_tts?: number;
-  round_time?: number;
-  /** Only present on the live "recordingStarted" event. */
-  target_upload_url?: string;
-  pose_upload_url?: string;
+  created_at: string;
+  ended_at: string | null;
+  status: "LIVE" | "DONE";
+  end_reason?: "manual" | "auto" | "session_end" | null;
+  end_image_url?: string | null;
+  shots: Shot[];
+  total_score: number;
+  maximum_score: number;
+  accuracy: number;
+  x_count: number;
+  ten_count: number;
+  duration_s: number | null;
+}
+
+export interface Session {
+  _id: string;
+  user_id: string;
+  created_at: string;
+  face: string;
+  arrow_diameter_mm: number;
+  session_status: "STARTED" | "ENDED";
+  round_result: Round[];
+  total_score: number;
+  maximum_score: number;
+  accuracy: number;
+  shot_count: number;
+  x_count: number;
+  ten_count: number;
+  total_session_time: number;
+}
+
+/** What the scorer sees in the target camera's latest frame. */
+export type ScorerState = "no_face" | "ready" | "scoring" | "occluded";
+
+/** Zone ellipse in 0..1 image coordinates. */
+export interface ZoneEllipse {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  angle: number;
+}
+
+export interface ScorerStatus {
+  state: ScorerState;
+  zones: Partial<Record<"gold" | "red" | "blue", ZoneEllipse>> | null;
 }
 
 export interface StatsValue {

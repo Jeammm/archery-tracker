@@ -2,3 +2,5 @@
 *.local
 *.DS_Store
 /scratch/
+__pycache__/
+*.pyc

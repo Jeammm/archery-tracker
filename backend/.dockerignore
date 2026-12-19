@@ -3,5 +3,5 @@
 __pycache__
 venv
 .env
-project/core/res/output
-project/core/res/input/video.mp4
+tests
+.pytest_cache

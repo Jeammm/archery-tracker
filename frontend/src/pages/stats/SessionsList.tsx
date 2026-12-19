@@ -19,9 +19,6 @@ interface SessionsWithActions extends Session {
   };
 }
 
-const shotCount = (session: Session) =>
-  session.round_result?.reduce((sum, round) => sum + (round.score?.length ?? 0), 0) ?? 0;
-
 const sessionColumns: ColumnDef<SessionsWithActions>[] = [
   {
     accessorKey: "created_at",
@@ -40,13 +37,13 @@ const sessionColumns: ColumnDef<SessionsWithActions>[] = [
   },
   {
     id: "rounds",
-    accessorFn: (session) => session.round_result?.length ?? 0,
-    header: ({ column }) => <DataTableColumnHeader column={column} title="Rounds" />,
+    accessorFn: (session) => session.round_result.length,
+    header: ({ column }) => <DataTableColumnHeader column={column} title="Ends" />,
     meta: { className: "hidden md:table-cell" },
     cell: ({ row }) => (
       <div className="tabular-nums">
         <p>{row.getValue<number>("rounds")}</p>
-        <p className="text-xs text-muted-foreground">{shotCount(row.original)} shots</p>
+        <p className="text-xs text-muted-foreground">{row.original.shot_count} arrows</p>
       </div>
     ),
   },
@@ -77,7 +74,7 @@ const sessionColumns: ColumnDef<SessionsWithActions>[] = [
     },
   },
   {
-    accessorKey: "processing_status",
+    accessorKey: "session_status",
     header: "Status",
     cell: ({ row }) => <SessionStatusPill session={row.original} />,
   },
@@ -127,7 +124,7 @@ export const SessionsList = () => {
       <PageHeader
         eyebrow="History"
         title="Training sessions"
-        description="Every session you've recorded, newest first. Select one to see its rounds, shots and video."
+        description="Every session you've shot, newest first. Select one to see its ends, arrows and grouping."
         actions={startButton}
       />
 
@@ -154,7 +151,7 @@ export const SessionsList = () => {
             <EmptyState
               icon={History}
               title="No sessions yet"
-              description="Once you record a training session it will appear here."
+              description="Once you shoot a training session it will appear here."
               action={startButton}
             />
           }

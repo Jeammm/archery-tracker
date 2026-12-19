@@ -1,7 +1,8 @@
 /**
- * WebRTC between the two devices of a live session, signalled through the
- * backend's Socket.IO room (event "signal"). The target phone sends its camera;
- * the pose device only receives.
+ * Live preview of the target camera on the archer's device: WebRTC between the
+ * two devices of a live session, signalled through the backend's Socket.IO room
+ * (event "signal"). The phone sends; the viewer only receives. Scoring does not
+ * depend on it: the phone also sends frames to the scorer.
  */
 import { socket } from "./socket";
 

@@ -18,7 +18,7 @@ export function GeneralShotDataChart({ round_result, className }: GeneralShotDat
   const roundData = useMemo(() => {
     const data: { shot: string; score: number }[] = [];
     round_result.forEach((round, roundIndex) => {
-      round.score?.forEach((hit) => data.push({ shot: `R${roundIndex + 1}·${hit.id}`, score: hit.score }));
+      round.shots.forEach((shot, shotIndex) => data.push({ shot: `E${roundIndex + 1}·${shotIndex + 1}`, score: shot.score }));
     });
     return data;
   }, [round_result]);

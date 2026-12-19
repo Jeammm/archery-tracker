@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Activity, Crosshair, ScanLine, ShieldCheck } from "lucide-react";
+import { Activity, Crosshair, ShieldCheck, Zap } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useTheme } from "@/components/theme-provider";
 import { renderGoogleButton } from "@/services/googleIdentity";
@@ -8,9 +8,9 @@ import { Logo } from "@/components/layout/Logo";
 import { Loader } from "@/components/ui/loader";
 
 const FEATURES = [
-  { icon: Crosshair, title: "Automatic scoring", text: "Every arrow detected and scored from your target camera." },
-  { icon: ScanLine, title: "Form analysis", text: "Pose tracking on each shot: draw, anchor and release." },
-  { icon: Activity, title: "Progress over time", text: "Accuracy, time-to-shoot and trends across sessions." },
+  { icon: Crosshair, title: "Automatic scoring", text: "Every arrow detected and scored from a phone at the target." },
+  { icon: Zap, title: "Live", text: "Scores appear a second or so after the arrow lands." },
+  { icon: Activity, title: "Progress over time", text: "Scores, grouping and trends across sessions." },
 ];
 
 /** Only allow in-app redirects after login. */
