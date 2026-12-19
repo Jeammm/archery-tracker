@@ -21,6 +21,7 @@ spec:
             - run.celery
             - worker
             - --loglevel=info
+            - --concurrency=2
           env:
             - name: FLASK_APP
               value: "run"
@@ -28,3 +29,9 @@ spec:
               value: "0"
             - name: REDIS_URL
               value: "redis://redis:6379/0"
+          resources:
+            requests:
+              cpu: 20m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
