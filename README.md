@@ -1,116 +1,104 @@
-# Archery Tracker  
-This project is an Archery Tracking System designed to automate scoring and posture tracking using camera feeds. It features a web-based interface for users to join and view training sessions, review statistics, and monitor posture using pose estimation.
+# Archery Tracker
 
-## Project Structure
-The repository is organized into the following main components:
+Automatic scoring and posture analysis for archery training. One device films the
+archer (posture camera), a phone films the target (target camera); each round is
+recorded on both, analyzed, and turned into per-shot scores, frames and form metrics.
 
-- **backend**: A Flask-based API handling video processing, session management, and communication with Redis and other services like Celery for task management.
-- **frontend**: A React-based web application that interacts with the backend, manages user sessions, and displays tracking data and statistics.
-- **nginx**: Configuration files for Nginx to serve the frontend and reverse proxy the backend.
+Live at <https://archery.jeammm.com>.
 
-### Backend
-The backend is built using Flask and includes multiple services:
+## Architecture
 
-- **Celery**: For asynchronous task processing, such as video processing and uploading.
-- **Redis**: Used as a broker and backend for Celery tasks.
-- **Pose Estimation**: A module for analyzing video frames to detect and evaluate archery posture.
+```
+ Browser (pose device)          Phone (target device)
+   │  │ WebRTC preview  ◄──────────┘ (signalling over Socket.IO)
+   │  │
+   │  └── PUT recording ──┐     PUT recording ──┐   presigned URLs
+   ▼                      ▼                     ▼
+ Cloudflare Tunnel ─► Ingress archery.jeammm.com
+   /            → frontend   (nginx, React SPA)
+   /api         → backend    (Flask + Socket.IO, 1 replica)
+   /socket.io   → backend
+   /archery-media → rustfs   (S3-compatible object storage)
 
-#### Key Files:
+ backend ──► redis ──► celery-worker ──► rustfs (download raw, upload results)
+    │                       │
+    └────────► mongodb ◄────┘
+```
 
-- `Dockerfile`: Docker setup for the backend service.
-- `requirements.txt`: Python dependencies.
-- `config.py`: Configuration file for environment settings.
-- `Controllers:` API endpoints for handling authentication, session management, and video processing.
-- `Core Module`: Core logic for analyzing and scoring posture based on video data.
+| Component | Image | Notes |
+|---|---|---|
+| frontend | `ghcr.io/jeammm/archery-frontend` | Static SPA on unprivileged nginx (port 8080), SPA fallback |
+| backend | `ghcr.io/jeammm/archery-backend` | REST API + Socket.IO (eventlet). In-memory live-session state, so `replicas: 1`, `Recreate` |
+| celery-worker | same as backend | Video analysis (OpenCV, MediaPipe), H.264 transcode, frame capture |
+| redis | `redis:7.4-alpine` | Celery broker/results only, no persistence |
+| mongodb | `mongo:7.0` | StatefulSet, 5 Gi PVC |
+| rustfs | `rustfs/rustfs:1.1.0` | StatefulSet, 30 Gi PVC, bucket `archery-media` (created by the backend) |
 
-### Frontend
-The frontend is a React application that connects with the backend to provide an interactive user interface for managing and viewing training sessions, scores, and statistics.
+### Sign-in
+Google only. The SPA gets the OAuth client id from `GET /api/config`, shows the
+"Sign in with Google" button (Google Identity Services), and posts the ID token to
+`POST /api/auth/google`. The backend verifies it against `GOOGLE_CLIENT_ID` and
+returns its own 7-day JWT. Accounts are keyed by Google `sub`; an older account with
+the same email is linked on first sign-in.
 
-#### Key Files:
+### A round, end to end
+1. The pose device emits `recordingStarted`; the backend creates the round and sends
+   both devices a presigned PUT URL (`rounds/<id>/{pose,target}_raw.webm`).
+2. Each device records locally and uploads straight to RustFS, then reports it
+   (`POST /api/rounds/<id>/pose-uploaded`, socket `targetVideoUploadDone`).
+3. When both are in, the backend starts a Celery chord: target scoring + pose
+   analysis in parallel, then per-shot frame capture. Results go to RustFS;
+   MongoDB stores only object keys, and the API presigns URLs when serving them.
 
-- `src/pages`: Contains the main pages like training session initiation, stats, and  account management.
-- `src/services`: Manages API calls, Firestore integration, and WebSocket communication.
-- `src/types`: Type definitions for TypeScript components and services.
-- `src/utils`: Utility functions for camera management, canvas drawing, and score formatting.
+## Configuration
 
-### Nginx
-The Nginx configuration is used to serve the frontend and proxy requests to the backend, ensuring secure communication between services.
+| Name | Where | Purpose |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | ConfigMap `archery-config` (`k8s/config.yaml`) | OAuth Web client id |
+| `S3_PUBLIC_ENDPOINT`, `S3_ENDPOINT`, `S3_BUCKET` | ConfigMap | Storage endpoints |
+| `SECRET_KEY` | SealedSecret `archery-secrets` | JWT signing key |
+| `MONGO_ROOT_USERNAME`, `MONGO_ROOT_PASSWORD`, `MONGODB_URI` | SealedSecret | MongoDB |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | SealedSecret | RustFS root credentials |
 
-## Setup and Installation
-### Prerequisites
-- Docker and Docker Compose installed.
-- Redis and Celery set up as services.
-- Python (for backend development) and Node.js (for frontend development).
+### Google OAuth client (one-time)
+Google Cloud Console → APIs & Services → Credentials → *Create OAuth client ID* →
+*Web application*. Authorized JavaScript origins: `https://archery.jeammm.com` and
+`http://localhost:8080`. No redirect URI is needed. Put the client id in
+`k8s/config.yaml` (and `.env` for local runs).
 
-### Running the Application
-1. Clone the repository:
+### Rotating a secret
+Recreate the whole secret (every key in the table above), seal it, commit:
 ```bash
-git clone https://github.com/yourusername/archery-tracker.git
+kubectl create secret generic archery-secrets -n archery-tracker --dry-run=client -o yaml \
+    --from-literal=SECRET_KEY=... --from-literal=MONGO_ROOT_USERNAME=... \
+    --from-literal=MONGO_ROOT_PASSWORD=... --from-literal=MONGODB_URI=... \
+    --from-literal=S3_ACCESS_KEY=... --from-literal=S3_SECRET_KEY=... \
+  | kubeseal --controller-namespace kube-system --controller-name sealed-secrets --format yaml \
+  > k8s/sealed-secret.yaml
 ```
+MongoDB reads its root password only when the volume is first initialized; to change
+it later, change it in MongoDB too.
 
-2. Build and run the services:
+## Run locally
 ```bash
-docker-compose up --build
+cp .env.example .env        # set SECRET_KEY and GOOGLE_CLIENT_ID
+docker compose up --build   # http://localhost:8080, RustFS console http://localhost:9001
 ```
+`deploy/local/edge.conf` stands in for the Ingress, so URLs and presigning behave as in k3s.
 
-3. Access the application:
-- Frontend: `http://localhost`
-- Backend API: `http://localhost/api`
+## Deploy
+Merge to `main`. `.github/workflows/build-and-push.yml` builds and pushes both images,
+rewrites the tags in `k8s/`, and Argo CD (see `argocd/README.md`) syncs the namespace.
 
-## Development Environment Setup
-To set up the development environment, follow these steps:
-
-### 1. Clone the Repository
-Clone the project repository to your local machine.
-
-### 2. Create Environment Variables
-Copy the `.env.example` file to `.env` and fill in the required values.
+## Operations
 ```bash
-cp .env.example .env
-```
-Make sure to configure all the necessary variables for both frontend and backend, such as `VITE_BACKEND_URL`, `MONGODB_URI`, `BYTEARK_TOKEN`, and others. Refer to the `.env.example` file for details.
-
-### 3. Generate Self-Signed Certificates
-For development, you need to create self-signed certificates. Place the generated certificate files (`selfsigned.crt` and `selfsigned.key`) in the `/certs` folder located in the root of the project.
-
-#### To generate a self-signed certificate:
-Run the following command in your terminal:
-```bash
-openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout certs/selfsigned.key -out certs/selfsigned.crt
-```
-You will be prompted to enter details such as country, state, locality, etc. You can either fill these in or leave them blank for development purposes.
-
-This will create the following files:
-
-- `/certs/selfsigned.crt`
-- `/certs/selfsigned.key`
-
-#### 4. Start the Development Environment
-You can now start the development environment using Docker Compose. This will spin up both the frontend and backend services along with any other dependencies.
-```bash
-docker-compose up
+kubectl -n archery-tracker get pods
+kubectl -n archery-tracker logs deploy/celery-worker -f         # processing
+kubectl -n archery-tracker port-forward svc/rustfs 9001          # RustFS console
+kubectl -n archery-tracker exec -it mongodb-0 -- mongosh -u archery -p   # MongoDB shell
 ```
 
-#### 5. Access the Application
-Once the services are up, you can access the frontend at:
-```
-https://localhost
-```
-If you encounter a browser warning about the certificate being self-signed, you can safely ignore it for development purposes. Alternatively, add an exception in your browser settings.
-
-## Features
-- **Pose Estimation**: Track archery posture and score shots using video analysis.
-- **Session Management**: Users can initiate and join training sessions, with real-time feedback.
-- **Stat Tracking**: View past sessions, analyze scores, and track progress.
-
-
-## Environment Variables
-
-To run this project, you need to set up environment variables for both the frontend and backend. You can use the `.env.example` file as a template. 
-
-1. **Create a `.env` file** in the root of your project.
-2. **Copy the content** from `.env.example` and fill in the appropriate values:
-   - Replace placeholders like `your-firebase-api-key`, `your-cloudinary-api-secret`, etc., with your actual keys and values.
-   - Ensure you have the correct values for services like MongoDB, Firebase, ByteArk, and SendGrid.
-
-Make sure to **keep this file secure** and **never commit it to version control**.
+### Limits
+- Cloudflare caps a request at 100 MB. Recorders are capped at ~4 Mbps (target) and
+  ~2 Mbps (pose), which is ~3 minutes per round.
+- One backend replica (live sessions are held in memory).

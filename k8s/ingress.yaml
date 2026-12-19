@@ -2,7 +2,6 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: archery-tracker
-  namespace: archery-tracker
 spec:
   ingressClassName: cloudflare-tunnel
   rules:
@@ -12,21 +11,18 @@ spec:
           - path: /api
             pathType: Prefix
             backend:
-              service:
-                name: backend
-                port:
-                  number: 5000
+              service: { name: backend, port: { number: 5000 } }
           - path: /socket.io
             pathType: Prefix
             backend:
-              service:
-                name: backend
-                port:
-                  number: 5000
+              service: { name: backend, port: { number: 5000 } }
+          # Media bucket: browsers upload/download with presigned URLs signed
+          # for this host (path-style: /archery-media/<key>).
+          - path: /archery-media
+            pathType: Prefix
+            backend:
+              service: { name: rustfs, port: { number: 9000 } }
           - path: /
             pathType: Prefix
             backend:
-              service:
-                name: frontend
-                port:
-                  number: 80
+              service: { name: frontend, port: { number: 80 } }
