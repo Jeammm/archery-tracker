@@ -7,7 +7,7 @@ metadata:
 data:
   # OAuth 2.0 Web client ID (Google Cloud Console > APIs & Services > Credentials).
   # Authorized JavaScript origin: https://archery.jeammm.com
-  GOOGLE_CLIENT_ID: ""
+  GOOGLE_CLIENT_ID: "518467755557-b7i1hi37uheu0bpaumduhncd0ugqv33a.apps.googleusercontent.com"
   MONGODB_DB: archery
   REDIS_URL: redis://redis:6379/0
   S3_ENDPOINT: http://rustfs:9000
