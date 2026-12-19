@@ -1,29 +1,24 @@
-import { api } from "@/services/api";
-import {
-  ManageModel,
-  ManageModelSkeleton,
-} from "@/components/model/ManageModel";
-import { useAuth } from "@/context/AuthContext";
-import { toast } from "@/hooks/use-toast";
-import { TargetModel } from "@/types/constant";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { api, apiErrorMessage } from "@/services/api";
+import { ManageModel, ManageModelSkeleton } from "@/components/model/ManageModel";
+import { toast } from "@/hooks/use-toast";
+import { TargetModel } from "@/types/constant";
 
 export const ModelEdit = () => {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const { modelName } = useParams();
   const [modelData, setModelData] = useState<TargetModel | null>(null);
 
   const fetchModelData = useCallback(async () => {
     try {
-      const response = await api.get<TargetModel>(`/models/${modelName}`
-      );
+      const response = await api.get<TargetModel>(`/models/${modelName}`);
       setModelData(response.data);
     } catch (error) {
       console.error(`error fetching model data ${error}`);
+      toast({ title: "Couldn't load the target model", description: apiErrorMessage(error), variant: "destructive" });
     }
-  }, [modelName, user?.token]);
+  }, [modelName]);
 
   const onClickUpdateTargetModel = async (
     modelId: string,
@@ -31,9 +26,10 @@ export const ModelEdit = () => {
     innerDiameter: number,
     ringsAmount: number,
     bullseyePoint: { x: number; y: number },
-    callbackFn: () => void
+    callbackFn: () => void,
   ) => {
     if (!modelName || !innerDiameter || !ringsAmount) {
+      callbackFn();
       return;
     }
     try {
@@ -47,15 +43,15 @@ export const ModelEdit = () => {
       await api.patch(`/models/${modelId}`, formData);
 
       toast({
-        title: "Update target model successfully!",
-        description: "Your target model has been updated.",
+        title: "Target model updated",
+        description: "Your changes have been saved.",
         variant: "success",
       });
       navigate("/trainingSession");
     } catch (error) {
       toast({
-        title: "Update target model failed",
-        description: `Error: ${error}, please try again`,
+        title: "Couldn't update the target model",
+        description: apiErrorMessage(error),
         variant: "destructive",
       });
     } finally {
@@ -71,7 +67,5 @@ export const ModelEdit = () => {
     return <ManageModelSkeleton />;
   }
 
-  return (
-    <ManageModel modelData={modelData} onUpdate={onClickUpdateTargetModel} />
-  );
+  return <ManageModel modelData={modelData} onUpdate={onClickUpdateTargetModel} />;
 };

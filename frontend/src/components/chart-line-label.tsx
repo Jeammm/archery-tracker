@@ -1,123 +1,86 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { CartesianGrid, LabelList, Line, LineChart, XAxis } from "recharts";
-
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { ReactNode } from "react";
+import { CartesianGrid, LabelList, Line, LineChart, XAxis, YAxis } from "recharts";
 import {
   ChartConfig,
   ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart";
-import { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export interface LineChartLabelProps {
   title: string;
   description: string;
   chartConfig: ChartConfig;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   chartData: any[];
   xAxisDataKey: string;
   footer?: ReactNode;
+  actions?: ReactNode;
   chartContainerClassName?: string;
+  className?: string;
   stack?: boolean;
 }
 
+/** Multi-series line chart in a surface card. Point labels are shown only while the series is short enough to read. */
 export function LineChartLabel(props: LineChartLabelProps) {
-  const {
-    title,
-    description,
-    chartConfig,
-    chartData,
-    xAxisDataKey,
-    footer,
-    chartContainerClassName,
-  } = props;
+  const { title, description, chartConfig, chartData, xAxisDataKey, footer, actions, chartContainerClassName, className } = props;
 
   const lineDataKey = Object.keys(chartConfig);
+  const showLabels = chartData.length <= 10;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <ChartContainer
-          config={chartConfig}
-          className={cn(["h-[250px] aspect-auto", chartContainerClassName])}
-        >
-          <LineChart
-            accessibilityLayer
-            data={chartData}
-            margin={{
-              top: 25,
-              left: 10,
-              right: 10,
-              bottom: 10,
-            }}
-          >
-            <CartesianGrid vertical={false} />
+    <div className={cn("surface flex flex-col", className)}>
+      <div className="flex items-start justify-between gap-4 p-5 pb-0">
+        <div>
+          <h3 className="font-semibold">{title}</h3>
+          <p className="text-sm text-muted-foreground">{description}</p>
+        </div>
+        {actions}
+      </div>
+      <div className="flex-1 px-2 pb-2 pt-4">
+        <ChartContainer config={chartConfig} className={cn("aspect-auto h-[260px] w-full", chartContainerClassName)}>
+          <LineChart accessibilityLayer data={chartData} margin={{ top: 20, left: 4, right: 16, bottom: 8 }}>
+            <CartesianGrid vertical={false} strokeDasharray="3 3" className="stroke-border" />
             <XAxis
               tick={<CustomizedAxisTick />}
               dataKey={xAxisDataKey}
               tickLine={false}
               axisLine={false}
               tickMargin={8}
+              height={40}
+              interval="preserveStartEnd"
             />
-            <ChartTooltip
-              cursor={false}
-              content={<ChartTooltipContent indicator="line" />}
-            />
-            {lineDataKey.map((dataKey) => {
-              return (
-                <Line
-                  key={dataKey}
-                  dataKey={dataKey}
-                  type="natural"
-                  stroke={`var(--color-${dataKey})`}
-                  strokeWidth={2}
-                  dot={{
-                    fill: `var(--color-${dataKey})`,
-                  }}
-                  activeDot={{
-                    r: 6,
-                  }}
-                >
-                  <LabelList
-                    position="top"
-                    offset={12}
-                    className="fill-foreground"
-                    fontSize={12}
-                  />
-                </Line>
-              );
-            })}
+            <YAxis tickLine={false} axisLine={false} width={32} tickMargin={4} fontSize={11} />
+            <ChartTooltip cursor={{ strokeDasharray: "3 3" }} content={<ChartTooltipContent indicator="line" />} />
+            <ChartLegend content={<ChartLegendContent />} />
+            {lineDataKey.map((dataKey) => (
+              <Line
+                key={dataKey}
+                dataKey={dataKey}
+                type="monotone"
+                stroke={`var(--color-${dataKey})`}
+                strokeWidth={2.25}
+                dot={{ r: 3, fill: `var(--color-${dataKey})`, strokeWidth: 0 }}
+                activeDot={{ r: 5 }}
+              >
+                {showLabels && <LabelList position="top" offset={10} className="fill-muted-foreground" fontSize={11} />}
+              </Line>
+            ))}
           </LineChart>
         </ChartContainer>
-      </CardContent>
-      {footer && (
-        <CardFooter className="flex-col items-start gap-2 text-sm">
-          {footer}
-        </CardFooter>
-      )}
-    </Card>
+      </div>
+      {footer && <div className="flex flex-col items-start gap-2 border-t border-border/60 px-5 py-3 text-sm">{footer}</div>}
+    </div>
   );
 }
 
 interface TickProps {
-  fill?: any;
   height?: any;
   orientation?: any;
   payload?: any;
-  stroke?: any;
   textAnchor?: any;
   type?: any;
   width?: any;
@@ -125,33 +88,22 @@ interface TickProps {
   y?: any;
 }
 
+/** X-axis tick that renders "\n"-separated values on separate lines. */
 function CustomizedAxisTick(props: TickProps) {
-  const {
-    fill,
-    height,
-    orientation,
-    payload,
-    stroke,
-    textAnchor,
-    type,
-    width,
-    x,
-    y,
-  } = props;
+  const { height, orientation, payload, textAnchor, type, width, x, y } = props;
 
   return (
     <text
-      {...{ fill, height, orientation, stroke, textAnchor, type, width, x, y }}
-      className="recharts-text recharts-cartesian-axis-tick-value"
+      {...{ height, orientation, textAnchor, type, width, x, y }}
+      className="recharts-text recharts-cartesian-axis-tick-value fill-muted-foreground text-[11px]"
     >
-      {payload.value.split("\n").map((value: string, index: number) => {
-        const dy = 0.3 * (index + 1) + "em";
-        return (
-          <tspan dy={dy} key={index} x={payload.tickCoord}>
-            {value}
+      {String(payload?.value ?? "")
+        .split("\n")
+        .map((value: string, index: number) => (
+          <tspan dy={index === 0 ? "0.71em" : "1.2em"} key={index} x={payload.tickCoord ?? x}>
+            {value.trim()}
           </tspan>
-        );
-      })}
+        ))}
     </text>
   );
 }

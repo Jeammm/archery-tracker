@@ -134,7 +134,8 @@ export const JoinSession = () => {
       setStatus("ended");
     };
     const onNotFound = () => setStatus("not_found");
-    const join = () => socket.emit("joinSession", { sessionId });
+    // Join only with a camera stream, so the pose device's offer can be answered.
+    const join = () => streamRef.current && socket.emit("joinSession", { sessionId });
 
     socket.on("signal", onSignal);
     socket.on("participant_join", onParticipants);
@@ -155,7 +156,6 @@ export const JoinSession = () => {
         if (cancelled) return stopStream(stream);
         streamRef.current = stream;
         if (videoRef.current) videoRef.current.srcObject = stream;
-        // Join only once the camera is ready, so the pose device's offer can be answered.
         if (socket.connected) join();
       } catch {
         setStatus("camera_error");

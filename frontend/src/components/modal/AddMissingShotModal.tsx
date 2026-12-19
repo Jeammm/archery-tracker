@@ -1,19 +1,15 @@
-import { api } from "@/services/api";
-import { isNil } from "lodash";
 import { useEffect, useState } from "react";
-import { Button } from "../ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/dialog";
-import { Input } from "../ui/input";
+import { isNil } from "lodash";
+import { Plus } from "lucide-react";
+import { api, apiErrorMessage } from "@/services/api";
 import { toast } from "@/hooks/use-toast";
 import { FPS, SetStateActionType, XYRelation } from "@/types/constant";
+import { formatSecondsToMMSS } from "@/utils/dateTime";
+import { Button } from "../ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
 import { ShotLocationCanvasOverlay } from "./ShotLocationCanvasOverlay";
+import { Field, ShotFrames } from "./ShotFrames";
 
 interface AddMissingShotModalProps {
   isAddShotModalOpen: boolean;
@@ -29,45 +25,30 @@ interface AddMissingShotModalProps {
 const initialHitLocation = { x: 960, y: 540 };
 
 export const AddMissingShotModal = (props: AddMissingShotModalProps) => {
-
-  const {
-    isAddShotModalOpen,
-    setIsAddShotModalOpen,
-    currentTime,
-    poseCanvasRef,
-    targetCanvasRef,
-    roundId,
-    fetchSessionData,
-    captureVideos,
-  } = props;
+  const { isAddShotModalOpen, setIsAddShotModalOpen, currentTime, poseCanvasRef, targetCanvasRef, roundId, fetchSessionData, captureVideos } =
+    props;
 
   const [scoreInput, setScoreInput] = useState<number | null>(null);
   const [hitLocation, setHitLocation] = useState<XYRelation>({ x: 0, y: 0 });
 
   const submitManualShot = async () => {
     try {
-      await api.post(`/rounds/${roundId}/shots`,
-        {
-          frame: (currentTime * FPS).toFixed(0),
-          score: scoreInput || 0,
-          pointX: hitLocation.x && hitLocation.y ? hitLocation.x : 0,
-          pointY: hitLocation.x && hitLocation.y ? hitLocation.y : 0,
-        }
-      );
+      await api.post(`/rounds/${roundId}/shots`, {
+        frame: (currentTime * FPS).toFixed(0),
+        score: scoreInput || 0,
+        pointX: hitLocation.x && hitLocation.y ? hitLocation.x : 0,
+        pointY: hitLocation.x && hitLocation.y ? hitLocation.y : 0,
+      });
       toast({
-        title: "Add new shot successfully!",
-        description: `Your new shot with score of ${scoreInput} has been added @${currentTime}.`,
+        title: "Shot added",
+        description: `A ${scoreInput ?? 0}-point shot was added at ${formatSecondsToMMSS(currentTime)}. Its images will appear shortly.`,
         variant: "success",
       });
       setScoreInput(null);
       fetchSessionData();
       setHitLocation(initialHitLocation);
     } catch (error) {
-      toast({
-        title: "Add new shot Failed",
-        description: `Error: ${error}`,
-        variant: "destructive",
-      });
+      toast({ title: "Couldn't add the shot", description: apiErrorMessage(error), variant: "destructive" });
     }
   };
 
@@ -86,91 +67,72 @@ export const AddMissingShotModal = (props: AddMissingShotModalProps) => {
     <Dialog open={isAddShotModalOpen} onOpenChange={setIsAddShotModalOpen}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Add missing shot</DialogTitle>
-          <DialogDescription>
-            Shot Missing? Don't worry, you can add a new shot manually.
-          </DialogDescription>
+          <DialogTitle>Add a missed shot</DialogTitle>
+          <DialogDescription>Drag the marker to where the arrow landed and enter its score.</DialogDescription>
         </DialogHeader>
-        <div className="flex gap-2 flex-col xs:flex-row">
-          <div className="flex-1 rounded-md border overflow-hidden">
-            <canvas
-              ref={poseCanvasRef}
-              className="w-full h-full aspect-video"
+
+        <ShotFrames
+          poseCanvasRef={poseCanvasRef}
+          targetCanvasRef={targetCanvasRef}
+          targetOverlay={<ShotLocationCanvasOverlay hitLocation={hitLocation} setHitLocation={setHitLocation} />}
+        />
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Field label="Score">
+            <Input
+              inputMode="numeric"
+              placeholder="0–10"
+              className="h-10 rounded-xl tabular-nums"
+              value={String(!isNil(scoreInput) ? scoreInput : "")}
+              onChange={(event) => {
+                const score = Number(event.target.value);
+                if (!isNaN(score)) {
+                  setScoreInput(score);
+                }
+              }}
             />
-          </div>
-          <div className="flex-1 rounded-md border overflow-hidden relative">
-            <canvas
-              ref={targetCanvasRef}
-              className="w-full h-full aspect-video"
+          </Field>
+          <Field label="Time (s)">
+            <Input value={currentTime.toFixed(2)} readOnly className="h-10 rounded-xl tabular-nums text-muted-foreground" />
+          </Field>
+          <Field label="X">
+            <Input
+              inputMode="numeric"
+              className="h-10 rounded-xl tabular-nums"
+              value={String(!isNil(hitLocation.x) ? hitLocation.x : "")}
+              onChange={(event) => {
+                const xCoor = Number(event.target.value);
+                if (!isNaN(xCoor)) {
+                  setHitLocation((prev) => ({ ...prev, x: xCoor }));
+                }
+              }}
             />
-            <ShotLocationCanvasOverlay
-              hitLocation={hitLocation}
-              setHitLocation={setHitLocation}
+          </Field>
+          <Field label="Y">
+            <Input
+              inputMode="numeric"
+              className="h-10 rounded-xl tabular-nums"
+              value={String(!isNil(hitLocation.y) ? hitLocation.y : "")}
+              onChange={(event) => {
+                const yCoor = Number(event.target.value);
+                if (!isNaN(yCoor)) {
+                  setHitLocation((prev) => ({ ...prev, y: yCoor }));
+                }
+              }}
             />
-          </div>
+          </Field>
         </div>
-        <div className="flex flex-col gap-4">
-          <div className="flex gap-2 flex-col sm:flex-row">
-            <div className="flex-1">
-              <p className="mb-1.5">Score</p>
-              <Input
-                value={String(!isNil(scoreInput) ? scoreInput : "")}
-                onChange={(event) => {
-                  const score = Number(event.target.value);
-                  if (!isNaN(score)) {
-                    setScoreInput(score);
-                  }
-                }}
-              />
-            </div>
-            <div className="flex-1">
-              <p className="mb-1.5">Hit Time</p>
-              <Input value={currentTime.toFixed(2)} readOnly />
-            </div>
-          </div>
-          <div>
-            <p>Location</p>
-            <div className="flex w-full gap-2 mt-2">
-              <div className="flex gap-1 whitespace-nowrap items-center flex-1">
-                <p>x : </p>
-                <Input
-                  className="flex-1"
-                  value={String(!isNil(hitLocation.x) ? hitLocation.x : "")}
-                  onChange={(event) => {
-                    const xCoor = Number(event.target.value);
-                    if (!isNaN(xCoor)) {
-                      setHitLocation((prev) => ({
-                        ...prev,
-                        x: xCoor,
-                      }));
-                    }
-                  }}
-                />
-              </div>
-              <div className="flex gap-1 whitespace-nowrap items-center flex-1">
-                <p>y : </p>
-                <Input
-                  className="flex-1"
-                  value={String(!isNil(hitLocation.y) ? hitLocation.y : "")}
-                  onChange={(event) => {
-                    const yCoor = Number(event.target.value);
-                    if (!isNaN(yCoor)) {
-                      setHitLocation((prev) => ({
-                        ...prev,
-                        y: yCoor,
-                      }));
-                    }
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-          <DialogClose className="w-full mt-4" asChild>
-            <Button className="w-full" onClick={submitManualShot}>
-              Submit
+
+        <DialogFooter className="gap-2">
+          <DialogClose asChild>
+            <Button variant="ghost">Cancel</Button>
+          </DialogClose>
+          <DialogClose asChild>
+            <Button onClick={submitManualShot}>
+              <Plus size={16} /> Add shot
             </Button>
           </DialogClose>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

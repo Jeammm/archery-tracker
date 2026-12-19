@@ -1,81 +1,47 @@
-import { cn } from "@/lib/utils";
-import { Hit } from "@/types/session";
 import { useState } from "react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import DEFAULT_IMAGE from "/placeholder-image.jpg";
-import { Table, TableBody, TableCell, TableRow } from "../ui/table";
 import { format } from "date-fns";
-import { TargetImageWithShotOverlay } from "./TargetImageWithShotOverlay";
-import { onImageError } from "@/utils/canvasHelper";
+import { Hit } from "@/types/session";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatTTS } from "@/utils/formatScore";
+import { TargetImageWithShotOverlay } from "./TargetImageWithShotOverlay";
+import { ShotImage } from "./ShotImage";
 
 interface TargetImageWithModalProps {
   className?: string;
   hit: Hit;
 }
 
-export const TargetImageWithModal = (props: TargetImageWithModalProps) => {
-  const { className, hit } = props;
-
-  const [isTargetImageModalOpen, setIsTargetImageModalOpen] =
-    useState<boolean>(false);
+export const TargetImageWithModal = ({ className, hit }: TargetImageWithModalProps) => {
+  const [isOpen, setIsOpen] = useState<boolean>(false);
 
   return (
     <>
-      <div
-        className={cn(["border cursor-pointer", className])}
-        onClick={() => setIsTargetImageModalOpen(true)}
-      >
-        <img
-          src={hit.target_image_url || DEFAULT_IMAGE}
-          className="object-cover w-full h-full"
-          onError={onImageError}
-        />
-      </div>
-      <Dialog
-        open={isTargetImageModalOpen}
-        onOpenChange={setIsTargetImageModalOpen}
-        modal
-      >
-        <DialogContent className="max-w-[80vw]">
-          <DialogHeader>
-            <DialogTitle>Shot result (Target image)</DialogTitle>
-            <DialogDescription></DialogDescription>
-          </DialogHeader>
-          <div className="flex gap-2 flex-col md:flex-row ">
-            <TargetImageWithShotOverlay
-              targetImage={hit.target_image_url || DEFAULT_IMAGE}
-              hits={[hit]}
-            />
-            <Table className="border">
-              <TableBody>
-                <TableRow>
-                  <TableCell className="font-semibold">Score</TableCell>
-                  <TableCell>{hit.score}</TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableCell className="font-semibold">Timestamp</TableCell>
-                  <TableCell>
-                    {hit.hit_time ? format(hit.hit_time, "hh : mm : ss") : "-"}
-                  </TableCell>
-                </TableRow>
-                <TableRow>
-                  <TableCell className="font-semibold">TTS</TableCell>
-                  <TableCell>
-                    {formatTTS(hit.tts)}
-                  </TableCell>
-                </TableRow>
-              </TableBody>
-            </Table>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <ShotImage src={hit.target_image_url} alt={`Target, shot ${hit.id}`} label="Target" className={className} onClick={() => setIsOpen(true)} />
+      {hit.target_image_url && (
+        <Dialog open={isOpen} onOpenChange={setIsOpen} modal>
+          <DialogContent className="max-w-4xl">
+            <DialogHeader>
+              <DialogTitle>Shot {hit.id} · target</DialogTitle>
+              <DialogDescription>Where the arrow landed. Hover the marker for its coordinates.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 md:grid-cols-[1fr_200px]">
+              <TargetImageWithShotOverlay targetImage={hit.target_image_url} hits={[hit]} />
+              <dl className="grid grid-cols-3 gap-2 md:grid-cols-1 md:content-start">
+                {[
+                  { label: "Score", value: hit.score },
+                  { label: "Time", value: hit.hit_time ? format(hit.hit_time, "HH:mm:ss") : "–" },
+                  { label: "TTS", value: formatTTS(hit.tts) },
+                ].map(({ label, value }) => (
+                  <div key={label} className="rounded-xl bg-muted/60 px-3 py-2">
+                    <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</dt>
+                    <dd className="text-lg font-semibold tabular-nums">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 };

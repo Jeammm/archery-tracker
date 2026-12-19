@@ -1,62 +1,37 @@
-import { cn } from "@/lib/utils";
-import { Hit } from "@/types/session";
 import { useState } from "react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import DEFAULT_IMAGE from "/placeholder-image.jpg";
-import { SkeletonFeature } from "./SkeletonFeature";
+import { Hit } from "@/types/session";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { onImageError } from "@/utils/canvasHelper";
+import { SkeletonFeature } from "./SkeletonFeature";
+import { ShotImage } from "./ShotImage";
 
 interface PostureImageWithModalProps {
   className?: string;
   hit: Hit;
 }
 
-export const PostureImageWithModal = (props: PostureImageWithModalProps) => {
-  const { className, hit } = props;
-
-  const [isTargetImageModalOpen, setIsTargetImageModalOpen] =
-    useState<boolean>(false);
+export const PostureImageWithModal = ({ className, hit }: PostureImageWithModalProps) => {
+  const [isOpen, setIsOpen] = useState<boolean>(false);
 
   return (
     <>
-      <div
-        className={cn(["border cursor-pointer", className])}
-        onClick={() => setIsTargetImageModalOpen(true)}
-      >
-        <img
-          src={hit.pose_image_url || DEFAULT_IMAGE}
-          className="object-cover w-full h-full"
-          onError={onImageError}
-        />
-      </div>
-      <Dialog
-        open={isTargetImageModalOpen}
-        onOpenChange={setIsTargetImageModalOpen}
-        modal
-      >
-        <DialogContent className="max-w-[80vw]">
-          <DialogHeader>
-            <DialogTitle>Shot result (Posture image)</DialogTitle>
-            <DialogDescription></DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col md:flex-row gap-2">
-            <div className={cn(["w-full border object-fill cursor-pointer"])}>
-              <img
-                src={hit.pose_image_url || DEFAULT_IMAGE}
-                className="object-cover w-full h-full"
-                onError={onImageError}
-              />
+      <ShotImage src={hit.pose_image_url} alt={`Posture, shot ${hit.id}`} label="Posture" className={className} onClick={() => setIsOpen(true)} />
+      {hit.pose_image_url && (
+        <Dialog open={isOpen} onOpenChange={setIsOpen} modal>
+          <DialogContent className="max-w-4xl">
+            <DialogHeader>
+              <DialogTitle>Shot {hit.id} · posture</DialogTitle>
+              <DialogDescription>Your body position at release and the measured joint angles.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-4 md:grid-cols-[1fr_260px]">
+              <div className="overflow-hidden rounded-xl bg-black">
+                <img src={hit.pose_image_url} alt={`Posture, shot ${hit.id}`} className="h-full w-full object-contain" onError={onImageError} />
+              </div>
+              <SkeletonFeature features={hit.features} className="self-start" />
             </div>
-            <SkeletonFeature features={hit.features} />
-          </div>
-        </DialogContent>
-      </Dialog>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 };
